@@ -3,13 +3,13 @@ import { useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, Platform, Pressable, ScrollView, Text, View } from 'react-native';
 
 import { CommandeGeneraleEcran } from '@/components/stock/CommandeGeneraleEcran';
-import { CommandesWebEcran } from '@/components/stock/CommandesWebEcran';
+import { ageEnJours, CommandesWebEcran, JOURS_URGENT } from '@/components/stock/CommandesWebEcran';
 import { SaisieConsommablesScreen } from '@/components/stock/SaisieConsommablesScreen';
 import { SaisieProduitsScreen } from '@/components/stock/SaisieProduitsScreen';
 import { StockScreen } from '@/components/stock/StockScreen';
 import { EnteteMenu } from '@/components/nav/EnteteMenu';
 import { Dropdown } from '@/components/ui/Dropdown';
-import { useCommandesWeb } from '@/hooks/useCommandesWeb';
+import { useCommandesShopifyNonTraitees, useCommandesWeb } from '@/hooks/useCommandesWeb';
 import { useCommandeActiveConsommables, useGererCommandeConsommables } from '@/hooks/useConsommables';
 import { usePopUps } from '@/hooks/usePopUps';
 import { useCommandeActiveProduits, useGererCommandeProduits } from '@/hooks/useProduits';
@@ -191,14 +191,23 @@ export function StockAccueil({ profile }: { profile: Profile }) {
   const tuileCommandesWebHorsLocal = estManager && !estAuLocal && !estVueLocale;
   const { data: commandesWeb } = useCommandesWeb(peutVoirCommandesWeb && ecran === 'menu');
   const nbCommandesWeb = commandesWeb?.aFaire.length ?? 0;
+  const { data: shopifyNonTraitees } = useCommandesShopifyNonTraitees(peutVoirCommandesWeb && ecran === 'menu');
+  const nbUrgentes = (shopifyNonTraitees ?? []).filter((c) => ageEnJours(c.cree_le) >= JOURS_URGENT).length;
 
   const retourMenu = () => setEcran('menu');
 
   const tuileCommandesWeb = (
-    <Pressable onPress={() => setEcran('commandes-web')} className="mb-2.5 flex-row items-center rounded-2xl bg-emerald-600 p-5">
+    <Pressable
+      onPress={() => setEcran('commandes-web')}
+      className={`mb-2.5 flex-row items-center rounded-2xl p-5 ${nbUrgentes > 0 ? 'bg-red-600' : 'bg-emerald-600'}`}
+    >
       <View className="flex-1">
         <Text className="text-lg font-bold text-white">Commandes web</Text>
-        <Text className="mt-1 text-xs text-white/80">Commandes Shopify imprimées sur le Hub, à préparer une par une</Text>
+        <Text className="mt-1 text-xs text-white/80">
+          {nbUrgentes > 0
+            ? `⚠ ${nbUrgentes} commande${nbUrgentes > 1 ? 's' : ''} non traitée${nbUrgentes > 1 ? 's' : ''} depuis ${JOURS_URGENT} jours ou plus`
+            : 'Commandes Shopify imprimées sur le Hub, à préparer une par une'}
+        </Text>
       </View>
       {nbCommandesWeb > 0 && (
         <View className="ml-3 min-w-[36px] items-center rounded-full bg-white px-2.5 py-1">

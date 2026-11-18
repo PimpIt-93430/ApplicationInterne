@@ -92,3 +92,28 @@ export async function remettreCommandeWebAFaire(id: string): Promise<void> {
   if (error) throw error;
   if (!data || data.length === 0) throw new Error("Modification refusée (droits insuffisants).");
 }
+
+export interface CommandeShopifyNonTraitee {
+  shopify_id: number;
+  nom: string;
+  cree_le: string;
+  client: string | null;
+}
+
+/** Commandes Shopify pas encore expédiées (cache du Hub, cf. hub_commandes_shopify_cache, mis à
+ * jour à chaque ouverture de la page Commandes Shopify du Hub) et pas encore imprimées pour l'appli
+ * — sert au tableau d'alertes. */
+export async function fetchCommandesShopifyNonTraitees(): Promise<CommandeShopifyNonTraitee[]> {
+  const [cache, envoyees] = await Promise.all([
+    supabase
+      .from('hub_commandes_shopify_cache')
+      .select('shopify_id, nom, cree_le, client')
+      .in('statut_expedition', ['a_creer', 'partielle'])
+      .order('cree_le', { ascending: true }),
+    supabase.from('commandes_web').select('shopify_order_id'),
+  ]);
+  if (cache.error) throw cache.error;
+  if (envoyees.error) throw envoyees.error;
+  const dejaEnvoyees = new Set((envoyees.data ?? []).map((e) => Number(e.shopify_order_id)));
+  return ((cache.data ?? []) as CommandeShopifyNonTraitee[]).filter((c) => !dejaEnvoyees.has(Number(c.shopify_id)));
+}

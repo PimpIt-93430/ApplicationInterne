@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
 
 import {
+  fetchCommandesShopifyNonTraitees,
   fetchCommandesWeb,
   marquerCommandeWebFaite,
   remettreCommandeWebAFaire,
@@ -22,9 +23,10 @@ export function useCommandesWeb(actif = true) {
     if (!actif) return;
     const channel = supabase
       .channel(`commandes-web-${Math.random().toString(36).slice(2)}`)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'commandes_web' }, () =>
-        queryClient.invalidateQueries({ queryKey: QUERY_KEY }),
-      )
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'commandes_web' }, () => {
+        queryClient.invalidateQueries({ queryKey: QUERY_KEY });
+        queryClient.invalidateQueries({ queryKey: ['commandes-shopify-non-traitees'] });
+      })
       .subscribe();
     return () => {
       supabase.removeChannel(channel);
@@ -86,4 +88,14 @@ export function useGererCommandesWeb() {
   });
 
   return { marquerFaite, remettreAFaire };
+}
+
+/** Commandes Shopify pas encore imprimées (tableau d'alertes), rafraîchi toutes les 2 minutes. */
+export function useCommandesShopifyNonTraitees(actif = true) {
+  return useQuery({
+    queryKey: ['commandes-shopify-non-traitees'],
+    queryFn: fetchCommandesShopifyNonTraitees,
+    enabled: actif,
+    refetchInterval: 120_000,
+  });
 }
