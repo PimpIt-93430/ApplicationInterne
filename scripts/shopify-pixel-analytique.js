@@ -298,22 +298,7 @@ function details(event) {
 }
 
 // ---------- Abonnements ----------
-const EVENEMENTS = [
-  'page_viewed',
-  'product_viewed',
-  'collection_viewed',
-  'search_submitted',
-  'product_added_to_cart',
-  'product_removed_from_cart',
-  'cart_viewed',
-  'checkout_started',
-  'checkout_contact_info_submitted',
-  'checkout_address_info_submitted',
-  'checkout_shipping_info_submitted',
-  'payment_info_submitted',
-  'checkout_completed',
-  'alert_displayed',
-];
+
 
 function traiter(event) {
   file = file
@@ -354,4 +339,18 @@ function traiter(event) {
     .catch(() => {});
 }
 
-EVENEMENTS.forEach((nom) => analytics.subscribe(nom, traiter));
+// Abonnements écrits un par un : Shopify ne détecte que les appels analytics.subscribe("nom", …) littéraux.
+analytics.subscribe('page_viewed', (event) => traiter(event));
+analytics.subscribe('product_viewed', (event) => traiter(event));
+analytics.subscribe('collection_viewed', (event) => traiter(event));
+analytics.subscribe('search_submitted', (event) => traiter(event));
+analytics.subscribe('product_added_to_cart', (event) => traiter(event));
+analytics.subscribe('product_removed_from_cart', (event) => traiter(event));
+analytics.subscribe('cart_viewed', (event) => traiter(event));
+analytics.subscribe('checkout_started', (event) => traiter(event));
+analytics.subscribe('checkout_contact_info_submitted', (event) => traiter(event));
+analytics.subscribe('checkout_address_info_submitted', (event) => traiter(event));
+analytics.subscribe('checkout_shipping_info_submitted', (event) => traiter(event));
+analytics.subscribe('payment_info_submitted', (event) => traiter(event));
+analytics.subscribe('checkout_completed', (event) => traiter(event));
+analytics.subscribe('alert_displayed', (event) => traiter(event));
