@@ -4,7 +4,7 @@ import { useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, Image, Platform, Pressable, ScrollView, Text, View } from 'react-native';
 
 import { formatEmplacement } from '@/api/stock';
-import type { CommandeWeb, LigneCommandeWeb } from '@/api/commandesWeb';
+import { trierFile, type CommandeWeb, type LigneCommandeWeb } from '@/api/commandesWeb';
 import { EnteteRetour } from '@/components/nav/EnteteRetour';
 import { BarreOnglets } from '@/components/ui/BarreOnglets';
 import { useCommandesWeb, useGererCommandesWeb } from '@/hooks/useCommandesWeb';
@@ -54,13 +54,36 @@ function BadgeSource({ commande }: { commande: CommandeWeb }) {
   );
 }
 
+/** Une ligne de la vérification du jour : faite (qui, quand) ou encore à faire. */
+function LigneVerification({ commande, onOuvrir }: { commande: CommandeWeb; onOuvrir: () => void }) {
+  const faite = commande.statut === 'faite';
+  return (
+    <Pressable
+      onPress={faite ? undefined : onOuvrir}
+      className={`mb-1.5 flex-row items-center rounded-xl border px-3 py-2.5 ${faite ? 'border-emerald-200 bg-emerald-50' : 'border-red-200 bg-red-50'}`}
+    >
+      <Ionicons name={faite ? 'checkmark-circle' : 'time'} size={20} color={faite ? '#10B981' : '#EF4444'} />
+      <View className="ml-2 flex-1">
+        <Text className="text-sm font-bold text-slate-800">
+          {commande.nom} · {commande.client ?? ''}
+        </Text>
+        <Text className={`text-xs ${faite ? 'text-emerald-700' : 'font-semibold text-red-600'}`}>
+          {faite
+            ? `Faite par ${commande.faite_par_nom ?? '?'} à ${commande.faite_at ? format(new Date(commande.faite_at), 'HH:mm') : '?'}`
+            : 'Pas encore faite — touche pour la préparer'}
+        </Text>
+      </View>
+    </Pressable>
+  );
+}
+
 /** Onglet "Commandes web" (Stock > Local) : les commandes Shopify imprimées sur le Hub, une par
  * une dans l'ordre du PDF. "OK, faite" enregistre qui l'a faite et passe directement à la suivante. */
 export function CommandesWebEcran({ profile, onRetour }: { profile: Profile; onRetour: () => void }) {
   const { data, isLoading } = useCommandesWeb();
   const { data: pins } = usePins();
   const { marquerFaite, remettreAFaire } = useGererCommandesWeb();
-  const [onglet, setOnglet] = useState<'file' | 'faites'>('file');
+  const [onglet, setOnglet] = useState<'file' | 'jour' | 'faites'>('file');
   const [choisieId, setChoisieId] = useState<string | null>(null);
 
   const pinsParSku = useMemo(() => {
@@ -71,13 +94,31 @@ export function CommandesWebEcran({ profile, onRetour }: { profile: Profile; onR
     return map;
   }, [pins]);
 
-  const aFaire = data?.aFaire ?? [];
-  const faites = data?.faites ?? [];
+  const aFaire = useMemo(() => data?.aFaire ?? [], [data]);
+  const faites = useMemo(() => data?.faites ?? [], [data]);
   const actuelle = aFaire.find((c) => c.id === choisieId) ?? aFaire[0];
   const position = actuelle ? aFaire.indexOf(actuelle) + 1 : 0;
   const nbArticles = actuelle?.lignes.reduce((s, l) => s + l.quantite, 0) ?? 0;
   const aujourdhui = format(new Date(), 'yyyy-MM-dd');
   const faitesAujourdhui = faites.filter((c) => c.faite_at?.startsWith(aujourdhui)).length;
+
+  // Vérification du jour : toutes les commandes imprimées aujourd'hui (faites ou non), celles du
+  // Hub dans l'ordre d'impression puis celles à faire sur Sendcloud.
+  const imprimeesAujourdhui = useMemo(() => {
+    const estDuJour = (c: CommandeWeb) => format(new Date(c.lot_at), 'yyyy-MM-dd') === aujourdhui;
+    const toutes = trierFile([...aFaire, ...faites].filter(estDuJour));
+    return {
+      hub: toutes.filter((c) => c.source !== 'sendcloud_manuel'),
+      sendcloud: toutes.filter((c) => c.source === 'sendcloud_manuel'),
+      total: toutes.length,
+      nbFaites: toutes.filter((c) => c.statut === 'faite').length,
+    };
+  }, [aFaire, faites, aujourdhui]);
+
+  const ouvrirDansFile = (id: string) => {
+    setChoisieId(id);
+    setOnglet('file');
+  };
 
   const valider = () => {
     if (!actuelle) return;
@@ -117,6 +158,7 @@ export function CommandesWebEcran({ profile, onRetour }: { profile: Profile; onR
           onChange={setOnglet}
           options={[
             { valeur: 'file', label: 'À faire', badge: aFaire.length },
+            { valeur: 'jour', label: `Vérif. ${imprimeesAujourdhui.nbFaites}/${imprimeesAujourdhui.total}` },
             { valeur: 'faites', label: `Faites (${faitesAujourdhui} auj.)` },
           ]}
         />
@@ -124,6 +166,40 @@ export function CommandesWebEcran({ profile, onRetour }: { profile: Profile; onR
 
       {isLoading ? (
         <ActivityIndicator color="#6366F1" style={{ marginTop: 32 }} />
+      ) : onglet === 'jour' ? (
+        <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40, maxWidth: LARGEUR_MAX, width: '100%', alignSelf: 'center' }}>
+          <View
+            className={`mb-4 rounded-2xl p-4 ${
+              imprimeesAujourdhui.total > 0 && imprimeesAujourdhui.nbFaites === imprimeesAujourdhui.total ? 'bg-emerald-500' : 'bg-slate-800'
+            }`}
+          >
+            <Text className="text-xs font-semibold uppercase tracking-wide text-white/70">Imprimées aujourd&apos;hui</Text>
+            <Text className="mt-1 text-3xl font-black text-white">
+              {imprimeesAujourdhui.nbFaites} / {imprimeesAujourdhui.total} faites
+            </Text>
+            {imprimeesAujourdhui.total > imprimeesAujourdhui.nbFaites && (
+              <Text className="mt-1 text-sm font-semibold text-white">
+                Il en reste {imprimeesAujourdhui.total - imprimeesAujourdhui.nbFaites} à faire
+              </Text>
+            )}
+          </View>
+
+          <Text className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">
+            Hub ({imprimeesAujourdhui.hub.length}) — dans l&apos;ordre d&apos;impression
+          </Text>
+          {imprimeesAujourdhui.hub.length === 0 && <Text className="mb-3 text-sm text-slate-400">Aucune aujourd&apos;hui.</Text>}
+          {imprimeesAujourdhui.hub.map((c) => (
+            <LigneVerification key={c.id} commande={c} onOuvrir={() => ouvrirDansFile(c.id)} />
+          ))}
+
+          <Text className="mb-2 mt-4 text-xs font-semibold uppercase tracking-wide text-amber-600">
+            Sendcloud ({imprimeesAujourdhui.sendcloud.length})
+          </Text>
+          {imprimeesAujourdhui.sendcloud.length === 0 && <Text className="text-sm text-slate-400">Aucune aujourd&apos;hui.</Text>}
+          {imprimeesAujourdhui.sendcloud.map((c) => (
+            <LigneVerification key={c.id} commande={c} onOuvrir={() => ouvrirDansFile(c.id)} />
+          ))}
+        </ScrollView>
       ) : onglet === 'faites' ? (
         <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40, maxWidth: LARGEUR_MAX, width: '100%', alignSelf: 'center' }}>
           {faites.length === 0 && <Text className="text-center text-sm text-slate-400">Aucune commande faite ces 7 derniers jours.</Text>}
