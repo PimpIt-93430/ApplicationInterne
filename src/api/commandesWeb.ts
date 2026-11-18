@@ -1,0 +1,94 @@
+import { supabase } from './supabaseClient';
+
+/** Une ligne produit d'une commande Shopify, telle qu'envoyée par le Hub. */
+export interface LigneCommandeWeb {
+  titre: string;
+  variante: string | null;
+  sku: string | null;
+  quantite: number;
+}
+
+export type SourceCommandeWeb = 'laposte' | 'sendcloud' | 'sendcloud_manuel';
+
+export interface CommandeWeb {
+  id: string;
+  shopify_order_id: number;
+  nom: string;
+  client: string | null;
+  moyen_expedition: string | null;
+  source: SourceCommandeWeb;
+  transporteur: string | null;
+  lignes: LigneCommandeWeb[];
+  lot_at: string;
+  ordre: number;
+  statut: 'a_faire' | 'faite';
+  faite_par: string | null;
+  faite_at: string | null;
+  faite_par_nom: string | null;
+}
+
+const SELECT = '*, faite_par_profil:profiles!commandes_web_faite_par_fkey(nom_complet)';
+
+type Brut = Omit<CommandeWeb, 'faite_par_nom'> & { faite_par_profil: { nom_complet: string } | null };
+
+function versCommandeWeb({ faite_par_profil, ...c }: Brut): CommandeWeb {
+  return { ...c, lignes: c.lignes ?? [], faite_par_nom: faite_par_profil?.nom_complet ?? null };
+}
+
+/** Ordre de préparation : les étiquettes imprimées par le Hub dans l'ordre du PDF (lot par lot),
+ * puis celles à faire sur Sendcloud à la main, toujours en dernier. */
+export function trierFile(commandes: CommandeWeb[]): CommandeWeb[] {
+  return [...commandes].sort((a, b) => {
+    const manuelA = a.source === 'sendcloud_manuel' ? 1 : 0;
+    const manuelB = b.source === 'sendcloud_manuel' ? 1 : 0;
+    if (manuelA !== manuelB) return manuelA - manuelB;
+    if (a.lot_at !== b.lot_at) return a.lot_at < b.lot_at ? -1 : 1;
+    return a.ordre - b.ordre;
+  });
+}
+
+/** File "à faire" + commandes faites depuis 7 jours (historique : qui, quand). */
+export async function fetchCommandesWeb(): Promise<{ aFaire: CommandeWeb[]; faites: CommandeWeb[] }> {
+  const depuis = new Date(Date.now() - 7 * 24 * 3600 * 1000).toISOString();
+  const [aFaire, faites] = await Promise.all([
+    supabase.from('commandes_web').select(SELECT).eq('statut', 'a_faire'),
+    supabase
+      .from('commandes_web')
+      .select(SELECT)
+      .eq('statut', 'faite')
+      .gte('faite_at', depuis)
+      .order('faite_at', { ascending: false })
+      .limit(300),
+  ]);
+  if (aFaire.error) throw aFaire.error;
+  if (faites.error) throw faites.error;
+  return {
+    aFaire: trierFile((aFaire.data as unknown as Brut[]).map(versCommandeWeb)),
+    faites: (faites.data as unknown as Brut[]).map(versCommandeWeb),
+  };
+}
+
+/** Marque la commande comme faite — seulement si elle est encore "à faire" : si un collègue l'a
+ * validée entre-temps, renvoie null (rien n'est écrasé). */
+export async function marquerCommandeWebFaite(id: string, profileId: string): Promise<CommandeWeb | null> {
+  const { data, error } = await supabase
+    .from('commandes_web')
+    .update({ statut: 'faite', faite_par: profileId, faite_at: new Date().toISOString() })
+    .eq('id', id)
+    .eq('statut', 'a_faire')
+    .select(SELECT);
+  if (error) throw error;
+  const ligne = (data as unknown as Brut[] | null)?.[0];
+  return ligne ? versCommandeWeb(ligne) : null;
+}
+
+/** Remet une commande "à faire" (validée par erreur). */
+export async function remettreCommandeWebAFaire(id: string): Promise<void> {
+  const { data, error } = await supabase
+    .from('commandes_web')
+    .update({ statut: 'a_faire', faite_par: null, faite_at: null })
+    .eq('id', id)
+    .select('id');
+  if (error) throw error;
+  if (!data || data.length === 0) throw new Error("Modification refusée (droits insuffisants).");
+}

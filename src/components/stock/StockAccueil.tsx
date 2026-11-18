@@ -3,11 +3,13 @@ import { useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, Platform, Pressable, ScrollView, Text, View } from 'react-native';
 
 import { CommandeGeneraleEcran } from '@/components/stock/CommandeGeneraleEcran';
+import { CommandesWebEcran } from '@/components/stock/CommandesWebEcran';
 import { SaisieConsommablesScreen } from '@/components/stock/SaisieConsommablesScreen';
 import { SaisieProduitsScreen } from '@/components/stock/SaisieProduitsScreen';
 import { StockScreen } from '@/components/stock/StockScreen';
 import { EnteteMenu } from '@/components/nav/EnteteMenu';
 import { Dropdown } from '@/components/ui/Dropdown';
+import { useCommandesWeb } from '@/hooks/useCommandesWeb';
 import { useCommandeActiveConsommables, useGererCommandeConsommables } from '@/hooks/useConsommables';
 import { usePopUps } from '@/hooks/usePopUps';
 import { useCommandeActiveProduits, useGererCommandeProduits } from '@/hooks/useProduits';
@@ -22,7 +24,7 @@ import {
 import type { Profile } from '@/types/database.types';
 import { construireMapAffectations, popUpsAttribues } from '@/utils/affectations';
 
-type Ecran = 'menu' | CategorieColonneStock | 'commande';
+type Ecran = 'menu' | CategorieColonneStock | 'commande' | 'commandes-web';
 
 const PRESENTATION: Record<CategorieColonneStock, { label: string; icone: keyof typeof Ionicons.glyphMap }> = {
   pins: { label: "Pin's", icone: 'grid' },
@@ -181,7 +183,34 @@ export function StockAccueil({ profile }: { profile: Profile }) {
   const estAuLocal = !!popUpLocal && (mapAffectations.get(profile.id)?.has(popUpLocal.id) ?? false);
   const estVueLocale = !!popUpLocal && popUpActif === popUpLocal.id && (estAdmin || estAuLocal);
 
+  // Commandes web (Shopify imprimées sur le Hub) : équipe du Local, admins et managers (même règle
+  // que la RLS peut_preparer_commandes_web, migration 0137). Un manager qui n'est pas au Local voit
+  // la tuile en haut de sa colonne Stock.
+  const estManager = profile.type_contrat === 'manager';
+  const peutVoirCommandesWeb = estAdmin || estAuLocal || estManager;
+  const tuileCommandesWebHorsLocal = estManager && !estAuLocal && !estVueLocale;
+  const { data: commandesWeb } = useCommandesWeb(peutVoirCommandesWeb && ecran === 'menu');
+  const nbCommandesWeb = commandesWeb?.aFaire.length ?? 0;
+
   const retourMenu = () => setEcran('menu');
+
+  const tuileCommandesWeb = (
+    <Pressable onPress={() => setEcran('commandes-web')} className="mb-2.5 flex-row items-center rounded-2xl bg-emerald-600 p-5">
+      <View className="flex-1">
+        <Text className="text-lg font-bold text-white">Commandes web</Text>
+        <Text className="mt-1 text-xs text-white/80">Commandes Shopify imprimées sur le Hub, à préparer une par une</Text>
+      </View>
+      {nbCommandesWeb > 0 && (
+        <View className="ml-3 min-w-[36px] items-center rounded-full bg-white px-2.5 py-1">
+          <Text className="text-base font-black text-emerald-700">{nbCommandesWeb}</Text>
+        </View>
+      )}
+    </Pressable>
+  );
+
+  if (ecran === 'commandes-web') {
+    return <CommandesWebEcran profile={profile} onRetour={retourMenu} />;
+  }
 
   if (ecran === 'pins') {
     return <StockScreen profile={profile} onRetour={retourMenu} popUpId={popUpActif} onChangePopUpId={setPopUpId} />;
@@ -221,6 +250,7 @@ export function StockAccueil({ profile }: { profile: Profile }) {
           <Text className="text-center text-sm text-slate-400">Aucun lieu attribué pour l&apos;instant — demande à un admin de t&apos;en attribuer un.</Text>
         ) : estVueLocale ? (
           <>
+            {tuileCommandesWeb}
             <Pressable onPress={() => setEcran('pins')} className="mb-2.5 rounded-2xl bg-indigo-500 p-5">
               <Text className="text-lg font-bold text-white">Pin&apos;s</Text>
               <Text className="mt-1 text-xs text-white/80">Stock local, préparation, catalogue</Text>
@@ -232,6 +262,7 @@ export function StockAccueil({ profile }: { profile: Profile }) {
           </>
         ) : (
           <>
+            {tuileCommandesWebHorsLocal && tuileCommandesWeb}
             <BandeauCommandeEnCours popUpId={popUpActif} profile={profile} />
             <ColonneStock popUpId={popUpActif} onOuvrir={setEcran} />
           </>
