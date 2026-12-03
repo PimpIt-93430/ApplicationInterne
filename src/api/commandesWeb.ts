@@ -6,6 +6,8 @@ export interface LigneCommandeWeb {
   variante: string | null;
   sku: string | null;
   quantite: number;
+  /** Champs saisis par le client (ex. « Lettres : ABC123 » sur les clogs Gang), envoyés par le Hub. */
+  proprietes?: { nom: string; valeur: string }[];
 }
 
 export type SourceCommandeWeb = 'laposte' | 'sendcloud' | 'sendcloud_manuel';

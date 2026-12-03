@@ -28,7 +28,7 @@ export const LABEL_CATEGORIE_PRODUIT: Record<CategorieProduit, string> = {
   lanieres: 'Lanières',
 };
 
-const COULEURS_CHAUSSURES = ['Noir', 'Kaki', 'Rose', 'Gris'];
+const COULEURS_CHAUSSURES = ['Noir', 'Kaki', 'Rose', 'Gris', 'Bleu', 'Marron', 'Enfant Noir', 'Enfant Violet'];
 const PRODUITS_SACS = ['Grandes Pochettes', 'Petites Pochettes', "Sac Pimp-it + 6 pin's"];
 const MODELES_COQUES: ModeleCoque[] = [
   '13/14/15',

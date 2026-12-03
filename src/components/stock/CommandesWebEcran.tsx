@@ -49,6 +49,11 @@ function LigneProduit({ ligne, pin }: { ligne: LigneCommandeWeb; pin: StockPin |
         <Text className="text-lg font-bold leading-6 text-slate-900">{ligne.titre}</Text>
         {ligne.variante ? <Text className="mt-0.5 text-sm font-semibold text-slate-500">{ligne.variante}</Text> : null}
         <Text className="mt-1 text-sm font-bold text-indigo-600">SKU {ligne.sku ?? '—'}</Text>
+        {ligne.proprietes?.map((p) => (
+          <Text key={p.nom} className="mt-1 text-base font-black text-pink-600">
+            {p.nom} : {p.valeur}
+          </Text>
+        ))}
       </View>
       <View
         className={`ml-2 items-center justify-center rounded-2xl ${plusieurs ? 'h-20 w-20 bg-pink-500' : 'h-14 w-14 bg-slate-100'}`}

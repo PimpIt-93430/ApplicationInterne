@@ -30,8 +30,22 @@ export interface VenteChaussure {
   horodatage: string;
 }
 
-const COULEURS_VALIDES: CouleurChaussure[] = ['Noir', 'Kaki', 'Rose', 'Gris'];
-const TAILLES_VALIDES: TailleChaussure[] = ['36-37', '38-39', '40-41', '41-42', '43-44', '45-46'];
+// Bleu, Marron et paires enfant ajoutés le 2026-12-03 (migrations 0140-0141) : les enfants sont des couleurs à
+// part ("Enfant Noir", "Enfant Violet") avec leurs propres tailles.
+const COULEURS_VALIDES: CouleurChaussure[] = ['Noir', 'Kaki', 'Rose', 'Gris', 'Bleu', 'Marron', 'Enfant Noir', 'Enfant Violet'];
+const TAILLES_ENFANT: TailleChaussure[] = ['23-24', '25-26', '27-28', '29-30', '31-32', '33-34', '35-36'];
+const TAILLES_VALIDES: TailleChaussure[] = ['36-37', '38-39', '40-41', '41-42', '43-44', '45-46', ...TAILLES_ENFANT];
+
+/** "Bleu ciel" → Bleu ; une taille enfant fait d'un Noir/Violet une paire enfant. */
+function normaliserCouleur(couleurBrute: string, taille: TailleChaussure): CouleurChaussure | null {
+  const c = couleurBrute.trim().toLowerCase().replace(/\s+/g, ' ').replace(/^enfant /, '').replace(/ ciel$/, '');
+  if (TAILLES_ENFANT.includes(taille)) {
+    if (c === 'noir') return 'Enfant Noir';
+    if (c === 'violet') return 'Enfant Violet';
+    return null;
+  }
+  return COULEURS_VALIDES.find((x) => x.toLowerCase() === c) ?? null;
+}
 
 /** Parse une description de ligne SumUp au format "taille · couleur" (ex. "43-44 · Noir", constaté
  * sur le catalogue "Clogs" — la variante choisie à la vente est là, pas dans le nom du produit qui
@@ -43,8 +57,9 @@ function parserCouleurTaille(description: string | null): { couleur: CouleurChau
   if (parties.length !== 2) return null;
   const [tailleBrute, couleurBrute] = parties;
   const taille = TAILLES_VALIDES.find((t) => t === tailleBrute);
-  const couleur = COULEURS_VALIDES.find((c) => c.toLowerCase() === couleurBrute.toLowerCase());
-  if (!taille || !couleur) return null;
+  if (!taille) return null;
+  const couleur = normaliserCouleur(couleurBrute, taille);
+  if (!couleur) return null;
   return { couleur, taille };
 }
 
