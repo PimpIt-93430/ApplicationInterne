@@ -6,6 +6,9 @@ export interface LigneCommandeWeb {
   variante: string | null;
   sku: string | null;
   quantite: number;
+  /** Photo Shopify de l'article (variante, sinon produit), envoyée par le Hub depuis le 2026-12-04 —
+   * utilisée quand l'article n'a pas de pin avec photo dans le stock (packs, pin's sans SKU, clogs). */
+  photo?: string | null;
   /** Champs saisis par le client (ex. « Lettres : ABC123 » sur les clogs Gang), envoyés par le Hub. */
   proprietes?: { nom: string; valeur: string }[];
 }

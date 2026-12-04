@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { format } from 'date-fns';
 import { useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, Image, Platform, Pressable, ScrollView, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Image, Modal, Platform, Pressable, ScrollView, Text, View } from 'react-native';
 
 import {
   trierFile,
@@ -30,16 +30,23 @@ function nbArticles(c: CommandeWeb): number {
   return c.lignes.reduce((s, l) => s + l.quantite, 0);
 }
 
-/** Une ligne produit, en gros : photo du pin (retrouvé par SKU), nom, SKU, et la quantité énorme
+/** Une ligne produit, en gros : photo du pin (retrouvé par SKU, sinon photo Shopify), nom, SKU, et la quantité énorme
  * en rose dès qu'il en faut plus d'un — pour ne plus oublier le 2ᵉ exemplaire. */
 function LigneProduit({ ligne, pin }: { ligne: LigneCommandeWeb; pin: StockPin | undefined }) {
   const plusieurs = ligne.quantite > 1;
+  const photo = pin?.photo_url || ligne.photo || null;
+  const [zoom, setZoom] = useState(false);
   return (
     <View
       className={`mb-3 flex-row items-center rounded-2xl border-2 bg-white p-3 ${plusieurs ? 'border-pink-500' : 'border-slate-200'}`}
     >
-      {pin?.photo_url ? (
-        <Image source={{ uri: pin.photo_url }} className="h-24 w-24 rounded-xl bg-slate-100" resizeMode="cover" />
+      {photo ? (
+        <Pressable onPress={() => setZoom(true)} accessibilityLabel="Agrandir la photo">
+          <Image source={{ uri: photo }} className="h-24 w-24 rounded-xl bg-slate-100" resizeMode="cover" />
+          <View className="absolute bottom-1 right-1 rounded-full bg-black/60 p-1">
+            <Ionicons name="expand" size={14} color="#fff" />
+          </View>
+        </Pressable>
       ) : (
         <View className="h-24 w-24 items-center justify-center rounded-xl bg-slate-100">
           <Ionicons name="image-outline" size={28} color="#CBD5E1" />
@@ -60,7 +67,26 @@ function LigneProduit({ ligne, pin }: { ligne: LigneCommandeWeb; pin: StockPin |
       >
         <Text className={plusieurs ? 'text-4xl font-black text-white' : 'text-xl font-bold text-slate-500'}>×{ligne.quantite}</Text>
       </View>
+      {zoom && photo ? <PhotoPleinEcran photo={photo} titre={ligne.titre} sousTitre={ligne.variante} onFermer={() => setZoom(false)} /> : null}
     </View>
+  );
+}
+
+/** Photo en grand (packs de pin's surtout : on voit chaque pin à mettre dans le colis). On touche
+ * n'importe où pour fermer. */
+function PhotoPleinEcran({ photo, titre, sousTitre, onFermer }: { photo: string; titre: string; sousTitre: string | null; onFermer: () => void }) {
+  return (
+    <Modal visible transparent animationType="fade" onRequestClose={onFermer}>
+      <Pressable onPress={onFermer} className="flex-1 items-center justify-center bg-black/95 p-4">
+        <Text className="mb-1 text-center text-lg font-bold text-white">{titre}</Text>
+        {sousTitre ? <Text className="mb-3 text-center text-base text-slate-300">{sousTitre}</Text> : null}
+        <Image source={{ uri: photo }} resizeMode="contain" style={{ width: '100%', height: '80%', maxWidth: 900 }} />
+        <View className="mt-4 flex-row items-center rounded-full bg-white/15 px-5 py-2">
+          <Ionicons name="close" size={18} color="#fff" />
+          <Text className="ml-1 font-semibold text-white">Fermer</Text>
+        </View>
+      </Pressable>
+    </Modal>
   );
 }
 
