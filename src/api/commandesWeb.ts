@@ -54,9 +54,15 @@ export function trierFile(commandes: CommandeWeb[]): CommandeWeb[] {
 
 /** File "à faire" + commandes faites depuis 7 jours (historique : qui, quand). */
 export async function fetchCommandesWeb(): Promise<{ aFaire: CommandeWeb[]; faites: CommandeWeb[] }> {
+  // Libère d'abord les commandes « à faire sur Sendcloud » dont l'étiquette vient d'être imprimée
+  // (suivi remonté sur Shopify) — sans bloquer la file si la vérification échoue ou traîne.
+  await Promise.race([
+    supabase.functions.invoke('suivi-commandes-web', { body: {} }).catch(() => null),
+    new Promise((r) => setTimeout(r, 6000)),
+  ]);
   const depuis = new Date(Date.now() - 7 * 24 * 3600 * 1000).toISOString();
   const [aFaire, faites] = await Promise.all([
-    supabase.from('commandes_web').select(SELECT).eq('statut', 'a_faire'),
+    supabase.from('commandes_web').select(SELECT).eq('statut', 'a_faire').eq('en_attente_suivi', false),
     supabase
       .from('commandes_web')
       .select(SELECT)
