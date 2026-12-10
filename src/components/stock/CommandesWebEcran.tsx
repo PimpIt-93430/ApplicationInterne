@@ -26,6 +26,11 @@ export function ageEnJours(iso: string): number {
   return Math.floor((Date.now() - new Date(iso).getTime()) / (24 * 3600 * 1000));
 }
 
+/** Valeur de propriété Shopify qui est une image (photo déposée par le client pour un pin's perso). */
+function estUrlImage(valeur: string): boolean {
+  return /^https?:\/\/\S+\.(png|jpe?g|webp|gif|heic)(\?\S*)?$/i.test(valeur.trim());
+}
+
 function nbArticles(c: CommandeWeb): number {
   return c.lignes.reduce((s, l) => s + l.quantite, 0);
 }
@@ -34,7 +39,10 @@ function nbArticles(c: CommandeWeb): number {
  * en rose dès qu'il en faut plus d'un — pour ne plus oublier le 2ᵉ exemplaire. */
 function LigneProduit({ ligne, pin }: { ligne: LigneCommandeWeb; pin: StockPin | undefined }) {
   const plusieurs = ligne.quantite > 1;
-  const photo = pin?.photo_url || ligne.photo || null;
+  // Pin's perso : la photo déposée par le client (propriété « Photo personnalisée ») passe avant tout,
+  // c'est elle qu'il faut imprimer.
+  const photoPerso = ligne.proprietes?.find((p) => estUrlImage(p.valeur))?.valeur.trim() ?? null;
+  const photo = photoPerso || pin?.photo_url || ligne.photo || null;
   const [zoom, setZoom] = useState(false);
   return (
     <View
@@ -58,7 +66,7 @@ function LigneProduit({ ligne, pin }: { ligne: LigneCommandeWeb; pin: StockPin |
         <Text className="mt-1 text-sm font-bold text-indigo-600">SKU {ligne.sku ?? '—'}</Text>
         {ligne.proprietes?.map((p) => (
           <Text key={p.nom} className="mt-1 text-base font-black text-pink-600">
-            {p.nom} : {p.valeur}
+            {estUrlImage(p.valeur) ? `${p.nom} : voir la photo (touche l'image)` : `${p.nom} : ${p.valeur}`}
           </Text>
         ))}
       </View>
