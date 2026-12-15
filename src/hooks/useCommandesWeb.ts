@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
 
 import {
+  fetchCommandesNonScannees,
   fetchCommandesShopifyNonTraitees,
   fetchCommandesWeb,
   marquerCommandeWebFaite,
@@ -97,5 +98,15 @@ export function useCommandesShopifyNonTraitees(actif = true) {
     queryFn: fetchCommandesShopifyNonTraitees,
     enabled: actif,
     refetchInterval: 120_000,
+  });
+}
+
+/** Colis La Poste pas scannés plus de 4 jours après l'impression (tableau d'alertes). */
+export function useCommandesNonScannees(actif = true) {
+  return useQuery({
+    queryKey: ['commandes-web-non-scannees'],
+    queryFn: fetchCommandesNonScannees,
+    enabled: actif,
+    refetchInterval: 600_000,
   });
 }

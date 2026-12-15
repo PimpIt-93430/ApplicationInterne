@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, Image, Modal, Platform, Pressable, ScrollView, Text, View } from 'react-native';
 
 import {
+  JOURS_SANS_SCAN,
   trierFile,
   type CommandeShopifyNonTraitee,
   type CommandeWeb,
@@ -11,7 +12,12 @@ import {
 } from '@/api/commandesWeb';
 import { EnteteRetour } from '@/components/nav/EnteteRetour';
 import { BarreOnglets } from '@/components/ui/BarreOnglets';
-import { useCommandesShopifyNonTraitees, useCommandesWeb, useGererCommandesWeb } from '@/hooks/useCommandesWeb';
+import {
+  useCommandesNonScannees,
+  useCommandesShopifyNonTraitees,
+  useCommandesWeb,
+  useGererCommandesWeb,
+} from '@/hooks/useCommandesWeb';
 import { usePins } from '@/hooks/useStock';
 import type { Profile, StockPin } from '@/types/database.types';
 
@@ -134,7 +140,15 @@ function CarteAlerte({
 
 /** Tableau d'alertes : commandes Shopify pas encore imprimées (urgentes à partir de 4 jours) et
  * commandes imprimées les jours précédents mais toujours pas préparées. */
-function TableauAlertes({ shopify, aFaire }: { shopify: CommandeShopifyNonTraitee[]; aFaire: CommandeWeb[] }) {
+function TableauAlertes({
+  shopify,
+  aFaire,
+  nonScannees,
+}: {
+  shopify: CommandeShopifyNonTraitee[];
+  aFaire: CommandeWeb[];
+  nonScannees: CommandeWeb[];
+}) {
   const urgentes = shopify.filter((c) => ageEnJours(c.cree_le) >= JOURS_URGENT);
   const enAttente = shopify.filter((c) => {
     const age = ageEnJours(c.cree_le);
@@ -148,10 +162,20 @@ function TableauAlertes({ shopify, aFaire }: { shopify: CommandeShopifyNonTraite
       .map((c) => `${c.nom} (${ageEnJours(c.cree_le ?? c.lot_at!)} j)`)
       .join(' · ') + (cs.length > 6 ? ` · +${cs.length - 6}` : '');
 
-  const rienARedire = shopify.length === 0 && preparationEnRetard.length === 0;
+  const rienARedire = shopify.length === 0 && preparationEnRetard.length === 0 && nonScannees.length === 0;
 
   return (
     <View className="mb-4">
+      {/* Suivi La Poste (retour utilisateur du 2026-12-15) : colis imprimés il y a plus de 4 jours
+          que La Poste n'a jamais scannés — perdus, oubliés ou pas déposés. */}
+      {nonScannees.length > 0 && (
+        <CarteAlerte
+          couleur="rouge"
+          icone="mail-unread"
+          titre={`${nonScannees.length} colis La Poste pas scanné${nonScannees.length > 1 ? 's' : ''} ${JOURS_SANS_SCAN} jours après l'impression`}
+          detail={nonScannees.map((c) => `${c.nom} (imprimé le ${format(new Date(c.lot_at), 'dd/MM')})`).join(' · ')}
+        />
+      )}
       {urgentes.length > 0 && (
         <CarteAlerte
           couleur="rouge"
@@ -211,7 +235,9 @@ function LigneVerification({
           {commande.nom} · {commande.client ?? ''}
         </Text>
         <Text className={`text-xs ${faite ? 'text-emerald-700' : 'font-semibold text-red-600'}`}>
-          {faite
+          {faite && commande.faite_par_laposte
+            ? `Scannée par La Poste le ${commande.laposte_premier_scan_at ? format(new Date(commande.laposte_premier_scan_at), 'dd/MM à HH:mm') : '?'}`
+            : faite
             ? `Faite par ${commande.faite_par_nom ?? '?'} à ${commande.faite_at ? format(new Date(commande.faite_at), 'HH:mm') : '?'}`
             : 'Pas encore faite — touche pour la préparer'}
         </Text>
@@ -232,6 +258,7 @@ function LigneVerification({
 export function CommandesWebEcran({ profile, onRetour }: { profile: Profile; onRetour: () => void }) {
   const { data, isLoading } = useCommandesWeb();
   const { data: shopifyNonTraitees } = useCommandesShopifyNonTraitees();
+  const { data: nonScannees } = useCommandesNonScannees();
   const { data: pins } = usePins();
   const { marquerFaite, remettreAFaire } = useGererCommandesWeb();
   const [onglet, setOnglet] = useState<'liste' | 'verif'>('liste');
@@ -374,7 +401,7 @@ export function CommandesWebEcran({ profile, onRetour }: { profile: Profile; onR
         </ScrollView>
       ) : (
         <ScrollView contentContainerStyle={STYLE_CONTENU}>
-          <TableauAlertes shopify={shopifyNonTraitees ?? []} aFaire={aFaire} />
+          <TableauAlertes shopify={shopifyNonTraitees ?? []} aFaire={aFaire} nonScannees={nonScannees ?? []} />
 
           {aFaire.length === 0 ? (
             <View className="items-center rounded-2xl bg-white p-8">

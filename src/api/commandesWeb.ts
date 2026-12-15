@@ -30,6 +30,12 @@ export interface CommandeWeb {
   faite_par: string | null;
   faite_at: string | null;
   faite_par_nom: string | null;
+  /** Suivi La Poste (migration 0155, fonction suivi-laposte-commandes-web, toutes les heures). */
+  laposte_premier_scan_at: string | null;
+  suivi_dernier_libelle: string | null;
+  suivi_verifie_at: string | null;
+  /** Passée en « faite » automatiquement au premier scan La Poste (personne n'a appuyé sur OK). */
+  faite_par_laposte: boolean;
 }
 
 const SELECT = '*, faite_par_profil:profiles!commandes_web_faite_par_fkey(nom_complet)';
@@ -97,11 +103,34 @@ export async function marquerCommandeWebFaite(id: string, profileId: string): Pr
 export async function remettreCommandeWebAFaire(id: string): Promise<void> {
   const { data, error } = await supabase
     .from('commandes_web')
-    .update({ statut: 'a_faire', faite_par: null, faite_at: null })
+    .update({ statut: 'a_faire', faite_par: null, faite_at: null, faite_par_laposte: false })
     .eq('id', id)
     .select('id');
   if (error) throw error;
   if (!data || data.length === 0) throw new Error("Modification refusée (droits insuffisants).");
+}
+
+/** Jours après l'impression au-delà desquels un colis La Poste jamais scanné ressort en alerte
+ * (retour utilisateur du 2026-12-15). */
+export const JOURS_SANS_SCAN = 4;
+
+/** Colis La Poste imprimés il y a plus de JOURS_SANS_SCAN jours (et moins de 15 : au-delà, le suivi
+ * n'est plus relu) dont La Poste n'a enregistré aucun scan. Seulement les commandes dont le suivi a
+ * déjà été vérifié au moins une fois, pour ne pas alerter sur l'historique d'avant le suivi. */
+export async function fetchCommandesNonScannees(): Promise<CommandeWeb[]> {
+  const maintenant = Date.now();
+  const jour = 24 * 3600 * 1000;
+  const { data, error } = await supabase
+    .from('commandes_web')
+    .select(SELECT)
+    .eq('source', 'laposte')
+    .is('laposte_premier_scan_at', null)
+    .not('suivi_verifie_at', 'is', null)
+    .lt('lot_at', new Date(maintenant - JOURS_SANS_SCAN * jour).toISOString())
+    .gte('lot_at', new Date(maintenant - 15 * jour).toISOString())
+    .order('lot_at', { ascending: true });
+  if (error) throw error;
+  return (data as unknown as Brut[]).map(versCommandeWeb);
 }
 
 export interface CommandeShopifyNonTraitee {
