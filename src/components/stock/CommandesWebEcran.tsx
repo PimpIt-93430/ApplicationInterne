@@ -307,12 +307,15 @@ export function CommandesWebEcran({ profile, onRetour }: { profile: Profile; onR
           <View className="mt-3">
             <BadgeSource commande={ouverte} />
           </View>
-          <Text className="mb-3 mt-4 text-xs font-semibold uppercase tracking-wide text-slate-400">
-            {total} article{total > 1 ? 's' : ''} à mettre
-          </Text>
+          <View className="mt-4" />
           {ouverte.lignes.map((l, i) => (
             <LigneProduit key={`${l.sku ?? l.titre}-${i}`} ligne={l} pin={l.sku ? pinsParSku.get(l.sku) : undefined} />
           ))}
+          {/* Total en bas, sous le dernier article, bien visible : on met tout dans le colis puis on
+              recompte (retour utilisateur du 2026-12-15). */}
+          <Text className="mt-4 text-center text-2xl font-black text-red-600">
+            {total} article{total > 1 ? 's' : ''} à mettre
+          </Text>
         </ScrollView>
         <View className="border-t border-slate-200 bg-white px-4 pb-8 pt-3">
           <Pressable

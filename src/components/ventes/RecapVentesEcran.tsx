@@ -259,8 +259,16 @@ export function RecapVentesEcran() {
             <Text style={styles.titreSection}>Répartition</Text>
             <View style={styles.tuilesRow}>
               <TuileChiffre label="Carte" valeur={formatMontant(caCarte)} />
-              <TuileChiffre label="Espèce appli" valeur={formatMontant(caEspecesDeclarees)} />
-              <TuileChiffre label="Espèce SumUp" valeur={formatMontant(caEspecesNonDeclarees)} />
+              {/* Détail appli / SumUp réservé aux admins et responsables ; les autres (alternants…)
+                  ne voient qu'une case Espèces — retour utilisateur du 2026-12-15. */}
+              {estAdminOuResponsable ? (
+                <>
+                  <TuileChiffre label="Espèce appli" valeur={formatMontant(caEspecesDeclarees)} />
+                  <TuileChiffre label="Espèce SumUp" valeur={formatMontant(caEspecesNonDeclarees)} />
+                </>
+              ) : (
+                <TuileChiffre label="Espèces" valeur={formatMontant(caEspecesDeclarees + caEspecesNonDeclarees)} />
+              )}
             </View>
           </>
         )}
