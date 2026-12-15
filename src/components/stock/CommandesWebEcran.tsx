@@ -13,6 +13,7 @@ import {
 import { EnteteRetour } from '@/components/nav/EnteteRetour';
 import { BarreOnglets } from '@/components/ui/BarreOnglets';
 import {
+  useActualiserSuiviLaPoste,
   useCommandesNonScannees,
   useCommandesShopifyNonTraitees,
   useCommandesWeb,
@@ -120,11 +121,14 @@ function CarteAlerte({
   icone,
   titre,
   detail,
+  action,
 }: {
   couleur: 'rouge' | 'orange' | 'gris' | 'vert';
   icone: keyof typeof Ionicons.glyphMap;
   titre: string;
   detail?: string;
+  /** Petit bouton à droite (ex. « Actualiser » le suivi La Poste). */
+  action?: { label: string; enCours?: boolean; onPress: () => void };
 }) {
   const fond = { rouge: 'bg-red-600', orange: 'bg-amber-500', gris: 'bg-slate-700', vert: 'bg-emerald-500' }[couleur];
   return (
@@ -134,6 +138,20 @@ function CarteAlerte({
         <Text className="text-sm font-black text-white">{titre}</Text>
         {detail ? <Text className="mt-0.5 text-xs text-white/90">{detail}</Text> : null}
       </View>
+      {action && (
+        <Pressable
+          onPress={action.onPress}
+          disabled={action.enCours}
+          className="ml-2 flex-row items-center self-start rounded-lg bg-white px-2.5 py-1.5"
+        >
+          {action.enCours ? (
+            <ActivityIndicator size="small" color="#475569" />
+          ) : (
+            <Ionicons name="refresh" size={14} color="#475569" />
+          )}
+          <Text className="ml-1 text-xs font-bold text-slate-700">{action.enCours ? 'En cours…' : action.label}</Text>
+        </Pressable>
+      )}
     </View>
   );
 }
@@ -144,10 +162,12 @@ function TableauAlertes({
   shopify,
   aFaire,
   nonScannees,
+  actualiser,
 }: {
   shopify: CommandeShopifyNonTraitee[];
   aFaire: CommandeWeb[];
   nonScannees: CommandeWeb[];
+  actualiser: { enCours: boolean; onPress: () => void };
 }) {
   const urgentes = shopify.filter((c) => ageEnJours(c.cree_le) >= JOURS_URGENT);
   const enAttente = shopify.filter((c) => {
@@ -198,6 +218,7 @@ function TableauAlertes({
           icone="time"
           titre={`${preparationEnRetard.length} commande${preparationEnRetard.length > 1 ? 's' : ''} imprimée${preparationEnRetard.length > 1 ? 's' : ''} avant aujourd'hui, pas encore préparée${preparationEnRetard.length > 1 ? 's' : ''}`}
           detail={liste(preparationEnRetard)}
+          action={{ label: 'Actualiser', ...actualiser }}
         />
       )}
       {shopify.length > 0 && (
@@ -259,6 +280,18 @@ export function CommandesWebEcran({ profile, onRetour }: { profile: Profile; onR
   const { data, isLoading } = useCommandesWeb();
   const { data: shopifyNonTraitees } = useCommandesShopifyNonTraitees();
   const { data: nonScannees } = useCommandesNonScannees();
+  const actualiserSuivi = useActualiserSuiviLaPoste();
+  const lancerActualisation = () =>
+    actualiserSuivi.mutate(undefined, {
+      onSuccess: (r) =>
+        Alert.alert(
+          'Suivi La Poste',
+          r.passeesFaites > 0
+            ? `${r.passeesFaites} commande${r.passeesFaites > 1 ? 's' : ''} scannée${r.passeesFaites > 1 ? 's' : ''} par La Poste, passée${r.passeesFaites > 1 ? 's' : ''} en faite${r.passeesFaites > 1 ? 's' : ''}.`
+            : `Aucun nouveau scan La Poste (${r.verifiees} vérifiée${r.verifiees > 1 ? 's' : ''}).`,
+        ),
+      onError: (e) => Alert.alert('Erreur', e instanceof Error ? e.message : 'Suivi La Poste indisponible.'),
+    });
   const { data: pins } = usePins();
   const { marquerFaite, remettreAFaire } = useGererCommandesWeb();
   const [onglet, setOnglet] = useState<'liste' | 'verif'>('liste');
@@ -401,7 +434,9 @@ export function CommandesWebEcran({ profile, onRetour }: { profile: Profile; onR
         </ScrollView>
       ) : (
         <ScrollView contentContainerStyle={STYLE_CONTENU}>
-          <TableauAlertes shopify={shopifyNonTraitees ?? []} aFaire={aFaire} nonScannees={nonScannees ?? []} />
+          <TableauAlertes shopify={shopifyNonTraitees ?? []} aFaire={aFaire} nonScannees={nonScannees ?? []}
+            actualiser={{ enCours: actualiserSuivi.isPending, onPress: lancerActualisation }}
+          />
 
           {aFaire.length === 0 ? (
             <View className="items-center rounded-2xl bg-white p-8">

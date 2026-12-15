@@ -114,9 +114,9 @@ export async function remettreCommandeWebAFaire(id: string): Promise<void> {
  * (retour utilisateur du 2026-12-15). */
 export const JOURS_SANS_SCAN = 4;
 
-/** Colis La Poste imprimés il y a plus de JOURS_SANS_SCAN jours (et moins de 15 : au-delà, le suivi
- * n'est plus relu) dont La Poste n'a enregistré aucun scan. Seulement les commandes dont le suivi a
- * déjà été vérifié au moins une fois, pour ne pas alerter sur l'historique d'avant le suivi. */
+/** Colis La Poste imprimés il y a plus de JOURS_SANS_SCAN jours dont La Poste n'a enregistré aucun
+ * scan — ils restent dans l'alerte tant qu'ils ne sont pas scannés, sans limite de durée (retour
+ * utilisateur du 2026-12-15). Seulement ceux dont le suivi a déjà été vérifié au moins une fois. */
 export async function fetchCommandesNonScannees(): Promise<CommandeWeb[]> {
   const maintenant = Date.now();
   const jour = 24 * 3600 * 1000;
@@ -127,7 +127,6 @@ export async function fetchCommandesNonScannees(): Promise<CommandeWeb[]> {
     .is('laposte_premier_scan_at', null)
     .not('suivi_verifie_at', 'is', null)
     .lt('lot_at', new Date(maintenant - JOURS_SANS_SCAN * jour).toISOString())
-    .gte('lot_at', new Date(maintenant - 15 * jour).toISOString())
     .order('lot_at', { ascending: true });
   if (error) throw error;
   return (data as unknown as Brut[]).map(versCommandeWeb);

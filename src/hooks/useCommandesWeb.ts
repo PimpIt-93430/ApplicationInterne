@@ -101,6 +101,25 @@ export function useCommandesShopifyNonTraitees(actif = true) {
   });
 }
 
+/** Bouton « Actualiser » (retour utilisateur du 2026-12-15) : relit tout de suite le suivi La Poste
+ * des commandes encore à faire (celles déjà scannées passent en « faite »), puis recharge la file. */
+export function useActualiserSuiviLaPoste() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async () => {
+      const { data, error } = await supabase.functions.invoke('suivi-laposte-commandes-web', {
+        body: { seulementAFaire: true },
+      });
+      if (error) throw error;
+      return data as { verifiees: number; passeesFaites: number };
+    },
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: QUERY_KEY });
+      queryClient.invalidateQueries({ queryKey: ['commandes-web-non-scannees'] });
+    },
+  });
+}
+
 /** Colis La Poste pas scannés plus de 4 jours après l'impression (tableau d'alertes). */
 export function useCommandesNonScannees(actif = true) {
   return useQuery({
