@@ -112,7 +112,7 @@ export async function remettreCommandeWebAFaire(id: string): Promise<void> {
 
 /** Jours après l'impression au-delà desquels un colis La Poste jamais scanné ressort en alerte
  * (retour utilisateur du 2026-12-15). */
-export const JOURS_SANS_SCAN = 4;
+export const JOURS_SANS_SCAN = 6;
 
 /** Colis La Poste imprimés il y a plus de JOURS_SANS_SCAN jours dont La Poste n'a enregistré aucun
  * scan — ils restent dans l'alerte tant qu'ils ne sont pas scannés, sans limite de durée (retour

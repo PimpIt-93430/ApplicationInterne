@@ -120,7 +120,7 @@ export function useActualiserSuiviLaPoste() {
   });
 }
 
-/** Colis La Poste pas scannés plus de 4 jours après l'impression (tableau d'alertes). */
+/** Colis La Poste pas scannés plus de 6 jours après l'impression (tableau d'alertes). */
 export function useCommandesNonScannees(actif = true) {
   return useQuery({
     queryKey: ['commandes-web-non-scannees'],

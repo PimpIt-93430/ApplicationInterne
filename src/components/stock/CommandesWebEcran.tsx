@@ -186,7 +186,7 @@ function TableauAlertes({
 
   return (
     <View className="mb-4">
-      {/* Suivi La Poste (retour utilisateur du 2026-12-15) : colis imprimés il y a plus de 4 jours
+      {/* Suivi La Poste (retour utilisateur du 2026-12-15) : colis imprimés il y a plus de 6 jours
           que La Poste n'a jamais scannés — perdus, oubliés ou pas déposés. */}
       {nonScannees.length > 0 && (
         <CarteAlerte
