@@ -33,7 +33,7 @@ import { ModalePhotoPin } from '@/components/stock/ModalePhotoPin';
 import { EnteteRetour } from '@/components/nav/EnteteRetour';
 import { BarreOnglets } from '@/components/ui/BarreOnglets';
 import { FeuilleModale } from '@/components/ui/FeuilleModale';
-import { BoutonRupture, PanneauReception } from '@/components/stock/SuiviCommandes';
+import { BoutonRupture, PanneauReceptionCommande } from '@/components/stock/SuiviCommandes';
 import { useBasculerRupture } from '@/hooks/useCommandesSuivi';
 import { usePopUps } from '@/hooks/usePopUps';
 import { useAffectationsPopUp } from '@/hooks/useProfiles';
@@ -2017,17 +2017,7 @@ export function StockScreen({
         />
       )}
 
-      {receptionOuverte && commandeActive && popUpActif && (
-        <PanneauReception
-          type="pins"
-          commandeId={commandeActive.commande.id}
-          popUpId={popUpActif}
-          titre="Pin's"
-          mode="ouiNon"
-          lignes={commandeActive.lignes.map((l) => ({ id: l.id, label: l.pin.nom, quantite: l.quantite, rupture: l.rupture }))}
-          onFermer={() => setReceptionOuverte(false)}
-        />
-      )}
+      {receptionOuverte && popUpActif && <PanneauReceptionCommande popUpId={popUpActif} onFermer={() => setReceptionOuverte(false)} />}
 
       {commandeModifOuverte && commandeActive && (
         <PanneauCommande

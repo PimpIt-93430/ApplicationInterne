@@ -1,20 +1,21 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, Platform, Pressable, ScrollView, Text, View } from 'react-native';
+import { ActivityIndicator, Platform, Pressable, ScrollView, Text, View } from 'react-native';
 
 import { CommandeGeneraleEcran } from '@/components/stock/CommandeGeneraleEcran';
 import { ageEnJours, CommandesWebEcran, JOURS_URGENT } from '@/components/stock/CommandesWebEcran';
 import { SaisieConsommablesScreen } from '@/components/stock/SaisieConsommablesScreen';
 import { SaisieProduitsScreen } from '@/components/stock/SaisieProduitsScreen';
 import { StockScreen } from '@/components/stock/StockScreen';
+import { PanneauReceptionCommande } from '@/components/stock/SuiviCommandes';
 import { EnteteMenu } from '@/components/nav/EnteteMenu';
 import { Dropdown } from '@/components/ui/Dropdown';
 import { useCommandesShopifyNonTraitees, useCommandesWeb } from '@/hooks/useCommandesWeb';
-import { useCommandeActiveConsommables, useGererCommandeConsommables } from '@/hooks/useConsommables';
+import { useCommandeActiveConsommables } from '@/hooks/useConsommables';
 import { usePopUps } from '@/hooks/usePopUps';
-import { useCommandeActiveProduits, useGererCommandeProduits } from '@/hooks/useProduits';
+import { useCommandeActiveProduits } from '@/hooks/useProduits';
 import { useAffectationsPopUp } from '@/hooks/useProfiles';
-import { useCommandeActivePopUp, useGererCommandePopUp } from '@/hooks/useStock';
+import { useCommandeActivePopUp } from '@/hooks/useStock';
 import {
   ORDRE_COLONNE_STOCK,
   useStatutsStock,
@@ -66,17 +67,13 @@ function LigneCategorie({
 }
 
 /** Bandeau en haut de la colonne tant qu'une commande est en cours au local (retour utilisateur du
- * 2026-10-26) : un seul clic "J'ai tout reçu" clôt d'un coup tout ce qui est en vol (pin's,
- * produits, consommables) — avant, la réception se cachait dans l'écran d'envoi et n'était jamais
- * confirmée, ce qui bloquait les commandes suivantes. */
-function BandeauCommandeEnCours({ popUpId, profile }: { popUpId: string; profile: Profile }) {
+ * 2026-10-26). Depuis le 2026-12-16 il ouvre l'écran de réception : qui a préparé, chaque article
+ * à cocher, les ruptures — au lieu d'un simple « J'ai tout reçu » qui clôturait tout d'un coup. */
+function BandeauCommandeEnCours({ popUpId }: { popUpId: string; profile: Profile }) {
   const { data: commandePins } = useCommandeActivePopUp(popUpId);
   const { data: commandeProduits } = useCommandeActiveProduits(popUpId);
   const { data: commandeConsommables } = useCommandeActiveConsommables(popUpId);
-  const { marquerRecue: marquerRecuePins } = useGererCommandePopUp(popUpId);
-  const { marquerRecue: marquerRecueProduits } = useGererCommandeProduits(popUpId);
-  const { marquerRecue: marquerRecueConsommables } = useGererCommandeConsommables(popUpId);
-  const [enCours, setEnCours] = useState(false);
+  const [receptionOuverte, setReceptionOuverte] = useState(false);
 
   const familles = [
     commandePins && { label: "Pin's", prete: commandePins.commande.statut === 'prete' },
@@ -85,47 +82,30 @@ function BandeauCommandeEnCours({ popUpId, profile }: { popUpId: string; profile
   ].filter((f): f is { label: string; prete: boolean } => !!f);
   if (familles.length === 0) return null;
   const toutPret = familles.every((f) => f.prete);
-
-  const toutRecevoir = async () => {
-    setEnCours(true);
-    try {
-      if (commandePins) await marquerRecuePins.mutateAsync({ commandeId: commandePins.commande.id, profileId: profile.id });
-      if (commandeProduits) await marquerRecueProduits.mutateAsync({ commandeId: commandeProduits.commande.id, profileId: profile.id });
-      if (commandeConsommables) await marquerRecueConsommables.mutateAsync({ commandeId: commandeConsommables.commande.id, profileId: profile.id });
-    } catch (e) {
-      Alert.alert('Erreur', e instanceof Error ? e.message : "La réception n'a pas pu être enregistrée.");
-    } finally {
-      setEnCours(false);
-    }
-  };
-
-  const confirmer = () => {
-    const pasPret = familles.filter((f) => !f.prete).map((f) => f.label);
-    const avertissement = pasPret.length > 0 ? `\n\nAttention, encore en préparation au local : ${pasPret.join(', ')}.` : '';
-    Alert.alert("J'ai tout reçu", `Ça clôt toute la commande en cours (${familles.map((f) => f.label).join(', ')}).${avertissement}`, [
-      { text: 'Annuler', style: 'cancel' },
-      { text: 'Confirmer', onPress: toutRecevoir },
-    ]);
-  };
+  const unePrete = familles.some((f) => f.prete);
 
   return (
-    <Pressable
-      onPress={confirmer}
-      disabled={enCours}
-      className={`mb-3 flex-row items-center rounded-2xl p-4 ${toutPret ? 'bg-emerald-500' : 'bg-amber-500'}`}
-    >
-      <Ionicons name={toutPret ? 'cube' : 'time'} size={22} color="white" />
-      <View className="ml-3 flex-1">
-        <Text className="text-base font-bold text-white">
-          {toutPret ? 'Commande prête au local' : 'Commande en cours au local'}
-        </Text>
-        <Text className="text-xs text-white/90">
-          {familles.map((f) => `${f.label} : ${f.prete ? 'prête' : 'en préparation'}`).join(' · ')}
-        </Text>
-        <Text className="mt-1 text-xs font-semibold text-white">Touche ici quand tu as tout reçu</Text>
-      </View>
-      {enCours ? <ActivityIndicator color="white" /> : <Ionicons name="checkmark-done" size={22} color="white" />}
-    </Pressable>
+    <>
+      <Pressable
+        onPress={() => setReceptionOuverte(true)}
+        className={`mb-3 flex-row items-center rounded-2xl p-4 ${toutPret ? 'bg-emerald-500' : 'bg-amber-500'}`}
+      >
+        <Ionicons name={toutPret ? 'cube' : 'time'} size={22} color="white" />
+        <View className="ml-3 flex-1">
+          <Text className="text-base font-bold text-white">
+            {toutPret ? 'Commande prête au local' : 'Commande en cours au local'}
+          </Text>
+          <Text className="text-xs text-white/90">
+            {familles.map((f) => `${f.label} : ${f.prete ? 'prête' : 'en préparation'}`).join(' · ')}
+          </Text>
+          <Text className="mt-1 text-xs font-semibold text-white">
+            {unePrete ? 'Touche ici à la réception pour cocher ce que tu as reçu' : 'Touche ici pour voir la commande'}
+          </Text>
+        </View>
+        <Ionicons name="checkmark-done" size={22} color="white" />
+      </Pressable>
+      {receptionOuverte && <PanneauReceptionCommande popUpId={popUpId} onFermer={() => setReceptionOuverte(false)} />}
+    </>
   );
 }
 

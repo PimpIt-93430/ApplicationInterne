@@ -7,7 +7,7 @@ import { EnteteRetour } from '@/components/nav/EnteteRetour';
 import { FeuilleModale } from '@/components/ui/FeuilleModale';
 import { BarreOnglets } from '@/components/ui/BarreOnglets';
 import { PanneauPreparationCommande } from '@/components/stock/StockScreen';
-import { BoutonRupture, PanneauReception, VueHistoriqueCommandes } from '@/components/stock/SuiviCommandes';
+import { BoutonRupture, PanneauReceptionCommande, VueHistoriqueCommandes } from '@/components/stock/SuiviCommandes';
 import { useBasculerRupture } from '@/hooks/useCommandesSuivi';
 import {
   useCommandeActiveConsommables,
@@ -536,51 +536,7 @@ function VueCommandePopUp({ popUpId, popUpNom, profile }: { popUpId: string; pop
           </Pressable>
         </ScrollView>
       )}
-      {receptionOuverte === 'pins' && commandePins && (
-        <PanneauReception
-          type="pins"
-          commandeId={commandePins.commande.id}
-          popUpId={popUpId}
-          titre="Pin's"
-          mode="ouiNon"
-          lignes={commandePins.lignes.map((l) => ({ id: l.id, label: l.pin.nom, quantite: l.quantite, rupture: l.rupture }))}
-          onFermer={() => setReceptionOuverte(null)}
-        />
-      )}
-      {receptionOuverte === 'produits' && commandeProduits && (
-        <PanneauReception
-          type="produits"
-          commandeId={commandeProduits.commande.id}
-          popUpId={popUpId}
-          titre="Produits"
-          mode="quantite"
-          lignes={commandeProduits.lignes.map((l) => ({
-            id: l.id,
-            label: l.libelle,
-            sousLigne: LABEL_CATEGORIE[l.categorie],
-            quantite: l.quantite,
-            rupture: l.rupture,
-          }))}
-          onFermer={() => setReceptionOuverte(null)}
-        />
-      )}
-      {receptionOuverte === 'consommables' && commandeConsommables && (
-        <PanneauReception
-          type="consommables"
-          commandeId={commandeConsommables.commande.id}
-          popUpId={popUpId}
-          titre="Consommables"
-          mode="ouiNon"
-          lignes={commandeConsommables.lignes.map((l) => ({
-            id: l.id,
-            label: LABEL_TYPE_CONSOMMABLE[l.type],
-            sousLigne: l.description ?? undefined,
-            quantite: 1,
-            rupture: l.rupture,
-          }))}
-          onFermer={() => setReceptionOuverte(null)}
-        />
-      )}
+      {receptionOuverte && <PanneauReceptionCommande popUpId={popUpId} onFermer={() => setReceptionOuverte(null)} />}
     </View>
   );
 }

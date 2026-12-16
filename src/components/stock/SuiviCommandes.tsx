@@ -4,6 +4,11 @@ import { format } from 'date-fns';
 import { fr } from 'date-fns/locale';
 
 import type { CommandeHistorique, TypeCommande } from '@/api/commandesSuivi';
+import { TYPES_CONSOMMABLES } from '@/api/consommables';
+import { useCommandeActiveConsommables } from '@/hooks/useConsommables';
+import { useCommandeActiveProduits } from '@/hooks/useProduits';
+import { useCommandeActivePopUp } from '@/hooks/useStock';
+import type { CategorieProduit } from '@/types/database.types';
 import { FeuilleModale } from '@/components/ui/FeuilleModale';
 import { useConfirmerReception, useHistoriqueCommandes } from '@/hooks/useCommandesSuivi';
 import { useActiveProfiles } from '@/hooks/useProfiles';
@@ -12,6 +17,7 @@ import { useActiveProfiles } from '@/hooks/useProfiles';
  * côté local, réception ligne par ligne côté pop-up, historique avec qui a préparé. */
 
 const LABEL_TYPE: Record<TypeCommande, string> = { pins: "Pin's", produits: 'Produits', consommables: 'Consommables' };
+const LABEL_CATEGORIE: Record<CategorieProduit, string> = { chaussures: 'Paires', coques: 'Coques', sacs: 'Sacs', lanieres: 'Lanières' };
 
 /** Bouton « Rupture » d'une ligne en préparation (local). */
 export function BoutonRupture({ rupture, onPress, desactive }: { rupture: boolean; onPress: () => void; desactive?: boolean }) {
@@ -27,7 +33,13 @@ export function BoutonRupture({ rupture, onPress, desactive }: { rupture: boolea
   );
 }
 
-export interface LigneAReceptionner {
+function formatDate(iso: string | null) {
+  return iso ? format(new Date(iso), "d MMM 'à' HH:mm", { locale: fr }) : '';
+}
+
+interface LigneAReceptionner {
+  cle: string;
+  type: TypeCommande;
   id: string;
   label: string;
   sousLigne?: string;
@@ -35,100 +47,200 @@ export interface LigneAReceptionner {
   rupture: boolean;
 }
 
-/** Réception d'une commande par le pop-up : pour chaque article, ce qui est vraiment arrivé.
- * mode « quantite » (produits) : nombre reçu ; « ouiNon » (pin's, consommables) : reçu ou pas.
- * Par défaut tout est reçu, sauf ce que le local a marqué en rupture. */
-export function PanneauReception({
-  type,
-  commandeId,
-  popUpId,
-  titre,
-  lignes,
-  mode,
-  onFermer,
-}: {
+interface PartieCommande {
   type: TypeCommande;
-  commandeId: string;
-  popUpId: string;
   titre: string;
+  commandeId: string;
+  prete: boolean;
+  prepareePar: string | null;
+  prepareeAt: string | null;
   lignes: LigneAReceptionner[];
-  mode: 'quantite' | 'ouiNon';
-  onFermer: () => void;
-}) {
-  const confirmer = useConfirmerReception(popUpId);
-  const [recu, setRecu] = useState<Record<string, number>>(() =>
-    Object.fromEntries(lignes.map((l) => [l.id, l.rupture ? 0 : mode === 'quantite' ? l.quantite : 1])),
-  );
-  const nbManquants = lignes.filter((l) => (recu[l.id] ?? 0) < (mode === 'quantite' ? l.quantite : 1)).length;
+}
 
-  const valider = () => {
-    const envoi = lignes.map((l) => {
-      const n = recu[l.id] ?? 0;
-      if (type === 'consommables') return { id: l.id, recu: n > 0 };
-      return { id: l.id, quantite: mode === 'quantite' ? n : n > 0 ? l.quantite : 0 };
-    });
-    confirmer.mutate(
-      { type, commandeId, lignes: envoi },
-      {
-        onSuccess: onFermer,
-        onError: (e) => Alert.alert('Erreur', e instanceof Error ? e.message : "Impossible d'enregistrer la réception."),
-      },
-    );
+function CaseRecu({ coche }: { coche: boolean }) {
+  return (
+    <View className={`h-7 w-7 items-center justify-center rounded-md border-2 ${coche ? 'border-emerald-600 bg-emerald-600' : 'border-slate-300 bg-white'}`}>
+      {coche && <Text className="text-xs font-bold text-white">✓</Text>}
+    </View>
+  );
+}
+
+/** Réception d'une commande par le pop-up (retour utilisateur du 2026-12-16) : qui l'a préparée au
+ * local, chaque article (pin's, paires et autres produits, consommables) à cocher s'il est bien
+ * arrivé, les ruptures signalées par le local — décochées d'office. Pour un produit commandé en
+ * plusieurs exemplaires, − / + pour dire combien sont arrivés. Seules les parties validées « prêtes »
+ * par le local peuvent être reçues. */
+export function PanneauReceptionCommande({ popUpId, onFermer }: { popUpId: string; onFermer: () => void }) {
+  const { data: commandePins } = useCommandeActivePopUp(popUpId);
+  const { data: commandeProduits } = useCommandeActiveProduits(popUpId);
+  const { data: commandeConsommables } = useCommandeActiveConsommables(popUpId);
+  const { data: profils } = useActiveProfiles();
+  const noms = useMemo(() => new Map((profils ?? []).map((p) => [p.id, p.nom_complet ?? p.email ?? '?'])), [profils]);
+  const confirmer = useConfirmerReception(popUpId);
+
+  const parties: PartieCommande[] = useMemo(() => {
+    const res: PartieCommande[] = [];
+    if (commandePins) {
+      res.push({
+        type: 'pins',
+        titre: "Pin's",
+        commandeId: commandePins.commande.id,
+        prete: commandePins.commande.statut === 'prete',
+        prepareePar: commandePins.commande.preparee_par,
+        prepareeAt: commandePins.commande.preparee_at,
+        lignes: commandePins.lignes.map((l) => ({
+          cle: `pins:${l.id}`,
+          type: 'pins' as const,
+          id: l.id,
+          label: l.pin.nom,
+          sousLigne: `${l.quantite} pin's`,
+          quantite: 1,
+          rupture: l.rupture,
+        })),
+      });
+    }
+    if (commandeProduits) {
+      res.push({
+        type: 'produits',
+        titre: 'Produits (paires, coques, sacs, lanières)',
+        commandeId: commandeProduits.commande.id,
+        prete: commandeProduits.commande.statut === 'envoyee',
+        prepareePar: commandeProduits.commande.envoyee_par,
+        prepareeAt: commandeProduits.commande.envoyee_at,
+        lignes: commandeProduits.lignes.map((l) => ({
+          cle: `produits:${l.id}`,
+          type: 'produits' as const,
+          id: l.id,
+          label: l.libelle,
+          sousLigne: LABEL_CATEGORIE[l.categorie],
+          quantite: l.quantite,
+          rupture: l.rupture,
+        })),
+      });
+    }
+    if (commandeConsommables) {
+      res.push({
+        type: 'consommables',
+        titre: 'Consommables',
+        commandeId: commandeConsommables.commande.id,
+        prete: commandeConsommables.commande.statut === 'envoyee',
+        prepareePar: commandeConsommables.commande.envoyee_par,
+        prepareeAt: commandeConsommables.commande.envoyee_at,
+        lignes: commandeConsommables.lignes.map((l) => ({
+          cle: `consommables:${l.id}`,
+          type: 'consommables' as const,
+          id: l.id,
+          label: TYPES_CONSOMMABLES.find((t) => t.valeur === l.type)?.label ?? l.type,
+          sousLigne: l.description ?? undefined,
+          quantite: 1,
+          rupture: l.rupture,
+        })),
+      });
+    }
+    return res;
+  }, [commandePins, commandeProduits, commandeConsommables]);
+
+  // Quantité reçue par ligne ; une ligne jamais touchée = tout reçu, sauf rupture (0).
+  const [recu, setRecu] = useState<Record<string, number>>({});
+  const valeur = (l: LigneAReceptionner) => recu[l.cle] ?? (l.rupture ? 0 : l.quantite);
+  const changer = (l: LigneAReceptionner, v: number) => setRecu((prev) => ({ ...prev, [l.cle]: Math.max(0, v) }));
+
+  const partiesPretes = parties.filter((p) => p.prete);
+  const nbManquants = partiesPretes.flatMap((p) => p.lignes).filter((l) => valeur(l) < l.quantite).length;
+
+  const valider = async () => {
+    try {
+      for (const p of partiesPretes) {
+        await confirmer.mutateAsync({
+          type: p.type,
+          commandeId: p.commandeId,
+          lignes: p.lignes.map((l) =>
+            p.type === 'consommables'
+              ? { id: l.id, recu: valeur(l) > 0 }
+              : // Pin's : coché = toute la quantité envoyée reçue.
+                p.type === 'pins'
+                ? { id: l.id, quantite: valeur(l) > 0 ? (commandePins?.lignes.find((x) => x.id === l.id)?.quantite ?? 0) : 0 }
+                : { id: l.id, quantite: valeur(l) },
+          ),
+        });
+      }
+      onFermer();
+    } catch (e) {
+      Alert.alert('Erreur', e instanceof Error ? e.message : "La réception n'a pas pu être enregistrée.");
+    }
   };
 
   return (
     <FeuilleModale onClose={onFermer}>
-      <Text className="mb-1 text-lg font-bold text-slate-900">Réception — {titre}</Text>
-      <Text className="mb-3 text-sm text-slate-400">Indique ce que tu as vraiment reçu, article par article.</Text>
-      <ScrollView style={{ maxHeight: 440 }}>
-        {lignes.map((l) => {
-          const n = recu[l.id] ?? 0;
-          const changer = (v: number) => setRecu((prev) => ({ ...prev, [l.id]: Math.max(0, v) }));
-          return (
-            <View key={l.id} className="mb-2 flex-row items-center gap-2 rounded-xl bg-slate-50 p-3">
-              <View className="flex-1">
-                <Text className="text-sm font-semibold text-slate-800">{l.label}</Text>
-                <Text className="text-xs text-slate-500">
-                  {l.sousLigne ? `${l.sousLigne} · ` : ''}demandé {l.quantite}
-                </Text>
-                {l.rupture && <Text className="mt-0.5 text-xs font-bold text-red-600">Rupture au local</Text>}
-              </View>
-              {mode === 'quantite' ? (
-                <View className="flex-row items-center gap-1">
-                  <Pressable onPress={() => changer(n - 1)} accessibilityLabel="Un de moins" className="h-10 w-10 items-center justify-center rounded-lg bg-white">
-                    <Text className="text-lg font-bold text-slate-700">−</Text>
-                  </Pressable>
-                  <Text className={`w-9 text-center text-base font-bold ${n < l.quantite ? 'text-red-600' : 'text-slate-900'}`}>{n}</Text>
-                  <Pressable onPress={() => changer(n + 1)} accessibilityLabel="Un de plus" className="h-10 w-10 items-center justify-center rounded-lg bg-white">
-                    <Text className="text-lg font-bold text-slate-700">+</Text>
-                  </Pressable>
-                </View>
-              ) : (
+      <Text className="mb-1 text-lg font-bold text-slate-900">Réception de la commande</Text>
+      <Text className="mb-3 text-sm text-slate-500">Coche chaque article bien arrivé. Les ruptures du local sont en rouge.</Text>
+      <ScrollView style={{ maxHeight: 480 }}>
+        {parties.length === 0 && <Text className="text-sm text-slate-400">Aucune commande en cours.</Text>}
+        {parties.map((p) => (
+          <View key={p.type} className="mb-4">
+            <Text className="text-xs font-bold uppercase tracking-wide text-slate-500">{p.titre}</Text>
+            {p.prete ? (
+              <Text className="mb-2 text-xs text-slate-500">
+                Préparée au local par <Text className="font-bold text-slate-800">{p.prepareePar ? (noms.get(p.prepareePar) ?? 'ancien membre') : '—'}</Text>
+                {p.prepareeAt ? ` le ${formatDate(p.prepareeAt)}` : ''}
+              </Text>
+            ) : (
+              <Text className="mb-2 text-xs font-semibold text-amber-600">Encore en préparation au local : à recevoir plus tard.</Text>
+            )}
+            {p.lignes.map((l) => {
+              const n = valeur(l);
+              const complet = n >= l.quantite;
+              return (
                 <Pressable
-                  onPress={() => changer(n > 0 ? 0 : 1)}
-                  className={`rounded-lg px-3 py-2.5 ${n > 0 ? 'bg-emerald-600' : 'bg-red-100'}`}
+                  key={l.cle}
+                  disabled={!p.prete}
+                  onPress={() => changer(l, complet ? 0 : l.quantite)}
+                  className={`mb-1.5 flex-row items-center gap-2 rounded-xl p-3 ${l.rupture ? 'bg-red-50' : 'bg-slate-50'} ${p.prete ? '' : 'opacity-60'}`}
                 >
-                  <Text className={`text-xs font-bold ${n > 0 ? 'text-white' : 'text-red-700'}`}>{n > 0 ? 'Reçu' : 'Pas reçu'}</Text>
+                  <View className="flex-1">
+                    <Text className="text-sm font-semibold text-slate-800">{l.label}</Text>
+                    <Text className="text-xs text-slate-500">
+                      {l.sousLigne ? `${l.sousLigne} · ` : ''}
+                      {p.type === 'produits' ? `demandé ${l.quantite}` : ''}
+                    </Text>
+                    {l.rupture && <Text className="text-xs font-bold text-red-600">Rupture au local</Text>}
+                  </View>
+                  {p.prete && p.type === 'produits' && l.quantite > 1 && (
+                    <View className="flex-row items-center gap-1">
+                      <Pressable onPress={() => changer(l, n - 1)} accessibilityLabel="Un de moins" className="h-9 w-9 items-center justify-center rounded-lg bg-white">
+                        <Text className="text-lg font-bold text-slate-700">−</Text>
+                      </Pressable>
+                      <Text className={`w-12 text-center text-sm font-bold ${complet ? 'text-slate-900' : 'text-red-600'}`}>
+                        {n}/{l.quantite}
+                      </Text>
+                      <Pressable onPress={() => changer(l, n + 1)} accessibilityLabel="Un de plus" className="h-9 w-9 items-center justify-center rounded-lg bg-white">
+                        <Text className="text-lg font-bold text-slate-700">+</Text>
+                      </Pressable>
+                    </View>
+                  )}
+                  <CaseRecu coche={complet} />
                 </Pressable>
-              )}
-            </View>
-          );
-        })}
+              );
+            })}
+          </View>
+        ))}
       </ScrollView>
-      <Pressable onPress={valider} disabled={confirmer.isPending} className="mt-4 items-center rounded-xl bg-emerald-600 py-3.5">
-        <Text className="text-base font-bold text-white">
-          {confirmer.isPending ? 'Enregistrement…' : nbManquants > 0 ? `Valider (${nbManquants} manquant${nbManquants > 1 ? 's' : ''})` : 'Tout est arrivé — Valider'}
-        </Text>
-      </Pressable>
+      {partiesPretes.length > 0 && (
+        <Pressable onPress={valider} disabled={confirmer.isPending} className="mt-3 items-center rounded-xl bg-emerald-600 py-3.5">
+          <Text className="text-base font-bold text-white">
+            {confirmer.isPending
+              ? 'Enregistrement…'
+              : nbManquants > 0
+                ? `Valider la réception (${nbManquants} manquant${nbManquants > 1 ? 's' : ''})`
+                : 'Tout est arrivé — Valider'}
+          </Text>
+        </Pressable>
+      )}
       <Pressable onPress={onFermer} className="mt-3 items-center py-2">
         <Text className="font-semibold text-indigo-600">Fermer</Text>
       </Pressable>
     </FeuilleModale>
   );
-}
-
-function formatDate(iso: string | null) {
-  return iso ? format(new Date(iso), "d MMM 'à' HH:mm", { locale: fr }) : '';
 }
 
 function CarteHistorique({ c, noms, avecPopUp }: { c: CommandeHistorique; noms: Map<string, string>; avecPopUp: boolean }) {
