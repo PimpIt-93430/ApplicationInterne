@@ -65,13 +65,16 @@ export async function annulerCommandeProduits(commandeId: string): Promise<void>
 
 /** Coche/décoche une ligne pendant la préparation par le local. */
 export async function basculerLigneCommandeProduitFait(ligneId: string, fait: boolean) {
-  const { error } = await supabase.from('commande_produits_lignes').update({ fait }).eq('id', ligneId);
+  const { error } = await supabase.from('commande_produits_lignes').update({ fait , ...(fait ? { rupture: false } : {}) }).eq('id', ligneId);
   if (error) throw error;
 }
 
 /** "Tout cocher"/"tout décocher" en un seul aller-retour. */
 export async function basculerToutesLignesCommandeProduits(commandeId: string, fait: boolean) {
-  const { error } = await supabase.from('commande_produits_lignes').update({ fait }).eq('commande_id', commandeId);
+  // « Tout cocher » ne coche pas les produits en rupture (migration 0159).
+  let requete = supabase.from('commande_produits_lignes').update({ fait }).eq('commande_id', commandeId);
+  if (fait) requete = requete.eq('rupture', false);
+  const { error } = await requete;
   if (error) throw error;
 }
 

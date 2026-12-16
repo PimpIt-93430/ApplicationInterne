@@ -372,7 +372,7 @@ export function useGererPreparationCommande() {
       ['stock-commande-detail', commandeId],
       (old) =>
         old
-          ? { ...old, lignes: old.lignes.map((l) => (l.id === ligneId ? { ...l, fait } : l)) }
+          ? { ...old, lignes: old.lignes.map((l) => (l.id === ligneId ? { ...l, fait, rupture: fait ? false : l.rupture } : l)) }
           : old,
     );
   };
@@ -390,7 +390,8 @@ export function useGererPreparationCommande() {
     onMutate: (params) => {
       queryClient.setQueryData<(CommandeAvecLignes & { popUpNom: string }) | undefined>(
         ['stock-commande-detail', params.commandeId],
-        (old) => (old ? { ...old, lignes: old.lignes.map((l) => ({ ...l, fait: params.fait })) } : old),
+        (old) =>
+          old ? { ...old, lignes: old.lignes.map((l) => (params.fait && l.rupture ? l : { ...l, fait: params.fait })) } : old,
       );
     },
     onError: (_err, params) => {

@@ -33,6 +33,8 @@ import { ModalePhotoPin } from '@/components/stock/ModalePhotoPin';
 import { EnteteRetour } from '@/components/nav/EnteteRetour';
 import { BarreOnglets } from '@/components/ui/BarreOnglets';
 import { FeuilleModale } from '@/components/ui/FeuilleModale';
+import { BoutonRupture, PanneauReception } from '@/components/stock/SuiviCommandes';
+import { useBasculerRupture } from '@/hooks/useCommandesSuivi';
 import { usePopUps } from '@/hooks/usePopUps';
 import { useAffectationsPopUp } from '@/hooks/useProfiles';
 import {
@@ -1269,14 +1271,17 @@ function VueCommandesLocal({ onOuvrirCommande }: { onOuvrirCommande: (commandeId
 const LignePreparationCommande = memo(function LignePreparationCommande({
   ligne,
   onBasculerFait,
+  onBasculerRupture,
 }: {
-  ligne: { id: string; fait: boolean; pin: StockPin };
+  ligne: { id: string; fait: boolean; rupture: boolean; pin: StockPin };
   onBasculerFait: (fait: boolean) => void;
+  /** Absent une fois la commande validée (plus de rupture à signaler). */
+  onBasculerRupture?: (rupture: boolean) => void;
 }) {
   return (
     <Pressable
       onPress={() => onBasculerFait(!ligne.fait)}
-      className={`mb-2 flex-row items-center gap-3 rounded-xl p-2 ${ligne.fait ? 'bg-emerald-50' : 'bg-slate-50'}`}
+      className={`mb-2 flex-row items-center gap-3 rounded-xl p-2 ${ligne.rupture ? 'bg-red-50' : ligne.fait ? 'bg-emerald-50' : 'bg-slate-50'}`}
     >
       {ligne.pin.photo_url ? (
         <Image source={{ uri: ligne.pin.photo_url }} className="h-14 w-14 rounded-lg bg-slate-100" />
@@ -1296,7 +1301,9 @@ const LignePreparationCommande = memo(function LignePreparationCommande({
           SKU {ligne.pin.sku_pimpit ?? ligne.pin.sku_fournisseur ?? '—'}
           {formatEmplacement(ligne.pin) ? ` · ${formatEmplacement(ligne.pin)}` : ''}
         </Text>
+        {ligne.rupture && <Text className="text-xs font-bold text-red-600">En rupture</Text>}
       </View>
+      {onBasculerRupture && <BoutonRupture rupture={ligne.rupture} onPress={() => onBasculerRupture(!ligne.rupture)} />}
       <View
         className={`h-7 w-7 items-center justify-center rounded-md border-2 ${
           ligne.fait ? 'border-emerald-600 bg-emerald-600' : 'border-slate-300'
@@ -1329,6 +1336,7 @@ export function PanneauPreparationCommande({
   onFermer: () => void;
 }) {
   const { data } = useCommandeDetail(commandeId);
+  const basculerRupture = useBasculerRupture();
 
   if (!data) {
     return (
@@ -1390,6 +1398,9 @@ export function PanneauPreparationCommande({
             key={ligne.id}
             ligne={ligne}
             onBasculerFait={(fait) => basculerFait.mutate({ ligneId: ligne.id, commandeId, fait })}
+            onBasculerRupture={
+              dejaPrete ? undefined : (rupture) => basculerRupture.mutate({ type: 'pins', commandeId, ligneId: ligne.id, rupture })
+            }
           />
         ))}
       </ScrollView>
@@ -1587,7 +1598,6 @@ export function StockScreen({
   const { data: commandesTerminees, isLoading: chargementHistorique } = useCommandesTerminees(popUpActif);
   const { data: commandeActive } = useCommandeActivePopUp(popUpActif);
   const {
-    marquerRecue,
     basculerLigne: basculerLigneCommandeMutation,
     annuler: annulerCommandeMutation,
   } = useGererCommandePopUp(popUpActif);
@@ -1610,6 +1620,8 @@ export function StockScreen({
   const [signalementOuvert, setSignalementOuvert] = useState(false);
   const [filtreACompleter, setFiltreACompleter] = useState(false);
   const [commandeModifOuverte, setCommandeModifOuverte] = useState(false);
+  // Réception ligne par ligne (2026-12-16, migration 0159).
+  const [receptionOuverte, setReceptionOuverte] = useState(false);
   const [ajusterQuantitesOuvert, setAjusterQuantitesOuvert] = useState(false);
   const [commandeHistoriqueOuverte, setCommandeHistoriqueOuverte] = useState<string | null>(null);
 
@@ -1889,33 +1901,11 @@ export function StockScreen({
                             </Pressable>
                           ) : (
                             <Pressable
-                              onPress={() =>
-                                Alert.alert(
-                                  'Commande reçue',
-                                  'Confirmer que la commande a bien été récupérée au local ?',
-                                  [
-                                    { text: 'Annuler', style: 'cancel' },
-                                    {
-                                      text: 'Confirmer',
-                                      onPress: () =>
-                                        marquerRecue.mutate(
-                                          { commandeId: commandeActive.commande.id, profileId: profile.id },
-                                          {
-                                            onError: (e) =>
-                                              Alert.alert(
-                                                'Erreur',
-                                                e instanceof Error ? e.message : 'Impossible de valider.',
-                                              ),
-                                          },
-                                        ),
-                                    },
-                                  ],
-                                )
-                              }
+                              onPress={() => setReceptionOuverte(true)}
                               className="items-center rounded-2xl bg-emerald-600 py-4"
                             >
                               <Text className="text-base font-bold text-white">
-                                {marquerRecue.isPending ? 'Validation…' : 'Commande prête — Reçue ?'}
+                                Commande prête — Dire ce que j'ai reçu
                               </Text>
                             </Pressable>
                           )}
@@ -2024,6 +2014,18 @@ export function StockScreen({
           lignes={commandeLignes}
           popUpNom={popUps.find((p) => p.id === popUpActif)?.nom ?? ''}
           onFermer={() => setAjusterQuantitesOuvert(false)}
+        />
+      )}
+
+      {receptionOuverte && commandeActive && popUpActif && (
+        <PanneauReception
+          type="pins"
+          commandeId={commandeActive.commande.id}
+          popUpId={popUpActif}
+          titre="Pin's"
+          mode="ouiNon"
+          lignes={commandeActive.lignes.map((l) => ({ id: l.id, label: l.pin.nom, quantite: l.quantite, rupture: l.rupture }))}
+          onFermer={() => setReceptionOuverte(false)}
         />
       )}
 

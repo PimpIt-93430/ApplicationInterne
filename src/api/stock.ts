@@ -297,7 +297,7 @@ export async function fetchCommandeDetail(
 export async function basculerLigneCommandeFaite(ligneId: string, fait: boolean) {
   const { error } = await supabase
     .from('commande_lignes')
-    .update({ fait, updated_at: new Date().toISOString() })
+    .update({ fait, ...(fait ? { rupture: false } : {}), updated_at: new Date().toISOString() })
     .eq('id', ligneId);
   if (error) throw error;
 }
@@ -305,10 +305,13 @@ export async function basculerLigneCommandeFaite(ligneId: string, fait: boolean)
 /** Coche (ou décoche) toutes les lignes d'une commande en un seul aller-retour — bouton "Tout
  * cocher" de l'écran de préparation. */
 export async function basculerToutesLignesCommande(commandeId: string, fait: boolean) {
-  const { error } = await supabase
+  // « Tout cocher » ne coche pas les pin's en rupture (migration 0159).
+  let requete = supabase
     .from('commande_lignes')
     .update({ fait, updated_at: new Date().toISOString() })
     .eq('commande_id', commandeId);
+  if (fait) requete = requete.eq('rupture', false);
+  const { error } = await requete;
   if (error) throw error;
 }
 

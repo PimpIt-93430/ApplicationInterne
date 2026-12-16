@@ -592,6 +592,10 @@ export interface CommandeLigne {
   /** Quantité envoyée de ce pin au pop-up — cf. migration 0097, retour utilisateur du 2026-09-05 :
    * "il faut que le pin's soit décrémenté de 100 200 ou 300 ou met 100 par defaut". */
   quantite: number;
+  /** Rupture signalée par le local à la préparation (migration 0159). */
+  rupture: boolean;
+  /** Quantité déclarée reçue par le pop-up (null tant que pas reçue, migration 0159). */
+  quantite_recue: number | null;
   updated_at: string;
 }
 
@@ -625,6 +629,8 @@ export interface CommandeConsommableLigne {
   commande_id: string;
   type: TypeConsommable;
   description: string | null;
+  rupture: boolean;
+  recu: boolean | null;
   created_at: string;
 }
 
@@ -675,6 +681,8 @@ export interface CommandeProduitLigne {
   libelle: string;
   quantite: number;
   fait: boolean;
+  rupture: boolean;
+  quantite_recue: number | null;
   created_at: string;
 }
 

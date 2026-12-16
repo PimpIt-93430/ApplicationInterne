@@ -1,7 +1,5 @@
 import { useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, ScrollView, Text, View } from 'react-native';
-import { format } from 'date-fns';
-import { fr } from 'date-fns/locale';
 
 import { TYPES_CONSOMMABLES } from '@/api/consommables';
 import { calculerCommandes } from '@/api/stock';
@@ -9,9 +7,10 @@ import { EnteteRetour } from '@/components/nav/EnteteRetour';
 import { FeuilleModale } from '@/components/ui/FeuilleModale';
 import { BarreOnglets } from '@/components/ui/BarreOnglets';
 import { PanneauPreparationCommande } from '@/components/stock/StockScreen';
+import { BoutonRupture, PanneauReception, VueHistoriqueCommandes } from '@/components/stock/SuiviCommandes';
+import { useBasculerRupture } from '@/hooks/useCommandesSuivi';
 import {
   useCommandeActiveConsommables,
-  useCommandesConsommablesTerminees,
   useConsommablesEnAttenteLocal,
   useGererCommandeConsommables,
 } from '@/hooks/useConsommables';
@@ -22,7 +21,6 @@ import {
   useCommandeActiveProduits,
   useCommandeDetailProduits,
   useCommandesEnAttenteLocalProduits,
-  useCommandesTermineesProduits,
   useGererCommandeProduits,
   useGererPreparationCommandeProduits,
 } from '@/hooks/useProduits';
@@ -36,7 +34,6 @@ import {
 import {
   useCommandeActivePopUp,
   useCommandesEnAttenteLocal,
-  useCommandesTerminees,
   useGererCommandePopUp,
   useGererPreparationCommande,
   useGrillePopUp,
@@ -158,13 +155,6 @@ function TitreAAjouter() {
   return <Text className="mb-1.5 mt-2 text-xs font-semibold text-indigo-600">À ajouter à la commande :</Text>;
 }
 
-interface HistoriqueItem {
-  cle: string;
-  categorie: 'Pin\'s' | 'Produits' | 'Consommables';
-  date: string;
-  nbLignes: number;
-}
-
 /** "Commande actuelle" + "Historique" côté pop-up : rassemble en une seule composition les pin's
  * signalés "à commander", les Produits et consommables saisis dans la colonne Stock —
  * cf. retour utilisateur du 2026-09-07 : "tu check la commande et tu l'envoies" en un seul geste,
@@ -177,7 +167,6 @@ function VueCommandePopUp({ popUpId, popUpNom, profile }: { popUpId: string; pop
   const { data: commandePins } = useCommandeActivePopUp(popUpId);
   const {
     envoyer: envoyerPins,
-    marquerRecue: marquerRecuePins,
     basculerLigne: basculerLignePin,
     annuler: annulerPins,
   } = useGererCommandePopUp(popUpId);
@@ -197,7 +186,6 @@ function VueCommandePopUp({ popUpId, popUpNom, profile }: { popUpId: string; pop
   const { data: commandeProduits } = useCommandeActiveProduits(popUpId);
   const {
     envoyer: envoyerProduits,
-    marquerRecue: marquerRecueProduits,
     ajouterLignes: ajouterLignesProduits,
     retirerLigne: retirerLigneProduit,
     annuler: annulerProduits,
@@ -208,7 +196,6 @@ function VueCommandePopUp({ popUpId, popUpNom, profile }: { popUpId: string; pop
   const { data: commandeConsommables } = useCommandeActiveConsommables(popUpId);
   const {
     demander: demanderConsommables,
-    marquerRecue: marquerRecueConsommables,
     basculerLigne: basculerLigneConso,
     annuler: annulerConsommables,
   } = useGererCommandeConsommables(popUpId);
@@ -235,6 +222,8 @@ function VueCommandePopUp({ popUpId, popUpNom, profile }: { popUpId: string; pop
       : [];
   const consommablesChoisis = consommablesCandidats.filter((t) => !consommablesExclus.has(t));
   const [retraitEnCours, setRetraitEnCours] = useState(false);
+  // Réception ligne par ligne (2026-12-16) : quelle partie de la commande est en cours de réception.
+  const [receptionOuverte, setReceptionOuverte] = useState<'pins' | 'produits' | 'consommables' | null>(null);
 
   /** Retire une ligne d'une commande déjà envoyée ; la dernière ligne retirée annule la commande. */
   const retirer = (libelle: string, estDerniere: boolean, action: () => Promise<unknown>) => {
@@ -260,20 +249,6 @@ function VueCommandePopUp({ popUpId, popUpNom, profile }: { popUpId: string; pop
       ],
     );
   };
-
-  // Historique
-  const { data: histoPins } = useCommandesTerminees(popUpId);
-  const { data: histoProduits } = useCommandesTermineesProduits(popUpId);
-  const { data: histoConsommables } = useCommandesConsommablesTerminees(popUpId);
-
-  const historique = useMemo<HistoriqueItem[]>(() => {
-    const items: HistoriqueItem[] = [
-      ...(histoPins ?? []).map((h) => ({ cle: `pin-${h.commande.id}`, categorie: 'Pin\'s' as const, date: h.commande.envoyee_at, nbLignes: h.nbPins })),
-      ...(histoProduits ?? []).map((h) => ({ cle: `prod-${h.commande.id}`, categorie: 'Produits' as const, date: h.commande.demandee_at, nbLignes: h.nbLignes })),
-      ...(histoConsommables ?? []).map((h) => ({ cle: `conso-${h.commande.id}`, categorie: 'Consommables' as const, date: h.commande.demandee_at, nbLignes: h.nbLignes })),
-    ];
-    return items.sort((a, b) => (a.date < b.date ? 1 : -1));
-  }, [histoPins, histoProduits, histoConsommables]);
 
   const lignesPinsRetenues = pinsCandidats.filter((l) => !pinsExclus.has(l.pin.id));
   const produitsRetenus = peutAjouterProduits ? produitsCandidats.filter((l) => !produitsExclus.has(l.produitId)) : [];
@@ -380,35 +355,16 @@ function VueCommandePopUp({ popUpId, popUpNom, profile }: { popUpId: string; pop
       </View>
 
       {onglet === 'historique' ? (
-        <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40 }}>
-          {historique.length === 0 ? (
-            <Text className="text-sm text-slate-400">Aucune commande envoyée pour l'instant.</Text>
-          ) : (
-            historique.map((h) => (
-              <View key={h.cle} className="mb-1.5 flex-row items-center justify-between rounded-xl bg-white p-3 shadow-sm">
-                <View>
-                  <Text className="text-sm font-semibold text-slate-800">{h.categorie}</Text>
-                  <Text className="text-xs text-slate-400">{format(new Date(h.date), "d MMM yyyy 'à' HH:mm", { locale: fr })}</Text>
-                </View>
-                <Text className="text-sm font-bold text-slate-500">{h.nbLignes} article{h.nbLignes > 1 ? 's' : ''}</Text>
-              </View>
-            ))
-          )}
-        </ScrollView>
+        <VueHistoriqueCommandes popUpId={popUpId} />
       ) : (
         <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40 }}>
           <Text className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-400">Pin's</Text>
           {commandePins && !pinsModifiables ? (
             <CarteStatutCommande
               titre="Pin's — prête"
-              texte="À récupérer au local."
+              texte={`À récupérer au local${commandePins.lignes.filter((l) => l.rupture).length > 0 ? ` · ${commandePins.lignes.filter((l) => l.rupture).length} en rupture` : ''}. Appuie ici à la réception pour dire ce que tu as reçu.`}
               couleur="emerald"
-              onPress={() =>
-                Alert.alert('Commande reçue', 'Confirmer que la commande de pin\'s a bien été récupérée ?', [
-                  { text: 'Annuler', style: 'cancel' },
-                  { text: 'Confirmer', onPress: () => marquerRecuePins.mutate({ commandeId: commandePins.commande.id, profileId: profile.id }) },
-                ])
-              }
+              onPress={() => setReceptionOuverte('pins')}
             />
           ) : (
             <View className="mb-4">
@@ -459,14 +415,9 @@ function VueCommandePopUp({ popUpId, popUpNom, profile }: { popUpId: string; pop
           {commandeProduits && !produitsModifiables ? (
             <CarteStatutCommande
               titre="Produits — prête"
-              texte="À récupérer au local."
+              texte={`À récupérer au local${commandeProduits.lignes.filter((l) => l.rupture).length > 0 ? ` · ${commandeProduits.lignes.filter((l) => l.rupture).length} en rupture` : ''}. Appuie ici à la réception pour dire ce que tu as reçu.`}
               couleur="emerald"
-              onPress={() =>
-                Alert.alert('Commande reçue', 'Confirmer que la commande de produits a bien été récupérée ?', [
-                  { text: 'Annuler', style: 'cancel' },
-                  { text: 'Confirmer', onPress: () => marquerRecueProduits.mutate({ commandeId: commandeProduits.commande.id, profileId: profile.id }) },
-                ])
-              }
+              onPress={() => setReceptionOuverte('produits')}
             />
           ) : (
             <View className="mb-4">
@@ -515,14 +466,9 @@ function VueCommandePopUp({ popUpId, popUpNom, profile }: { popUpId: string; pop
           {commandeConsommables && !consommablesModifiables ? (
             <CarteStatutCommande
               titre="Consommables — prêts"
-              texte="À récupérer au local."
+              texte={`À récupérer au local${commandeConsommables.lignes.filter((l) => l.rupture).length > 0 ? ` · ${commandeConsommables.lignes.filter((l) => l.rupture).length} en rupture` : ''}. Appuie ici à la réception pour dire ce que tu as reçu.`}
               couleur="emerald"
-              onPress={() =>
-                Alert.alert('Commande reçue', 'Confirmer que les consommables ont bien été récupérés ?', [
-                  { text: 'Annuler', style: 'cancel' },
-                  { text: 'Confirmer', onPress: () => marquerRecueConsommables.mutate({ commandeId: commandeConsommables.commande.id, profileId: profile.id }) },
-                ])
-              }
+              onPress={() => setReceptionOuverte('consommables')}
             />
           ) : (
             <View className="mb-4">
@@ -590,6 +536,51 @@ function VueCommandePopUp({ popUpId, popUpNom, profile }: { popUpId: string; pop
           </Pressable>
         </ScrollView>
       )}
+      {receptionOuverte === 'pins' && commandePins && (
+        <PanneauReception
+          type="pins"
+          commandeId={commandePins.commande.id}
+          popUpId={popUpId}
+          titre="Pin's"
+          mode="ouiNon"
+          lignes={commandePins.lignes.map((l) => ({ id: l.id, label: l.pin.nom, quantite: l.quantite, rupture: l.rupture }))}
+          onFermer={() => setReceptionOuverte(null)}
+        />
+      )}
+      {receptionOuverte === 'produits' && commandeProduits && (
+        <PanneauReception
+          type="produits"
+          commandeId={commandeProduits.commande.id}
+          popUpId={popUpId}
+          titre="Produits"
+          mode="quantite"
+          lignes={commandeProduits.lignes.map((l) => ({
+            id: l.id,
+            label: l.libelle,
+            sousLigne: LABEL_CATEGORIE[l.categorie],
+            quantite: l.quantite,
+            rupture: l.rupture,
+          }))}
+          onFermer={() => setReceptionOuverte(null)}
+        />
+      )}
+      {receptionOuverte === 'consommables' && commandeConsommables && (
+        <PanneauReception
+          type="consommables"
+          commandeId={commandeConsommables.commande.id}
+          popUpId={popUpId}
+          titre="Consommables"
+          mode="ouiNon"
+          lignes={commandeConsommables.lignes.map((l) => ({
+            id: l.id,
+            label: LABEL_TYPE_CONSOMMABLE[l.type],
+            sousLigne: l.description ?? undefined,
+            quantite: 1,
+            rupture: l.rupture,
+          }))}
+          onFermer={() => setReceptionOuverte(null)}
+        />
+      )}
     </View>
   );
 }
@@ -599,6 +590,7 @@ function VueCommandePopUp({ popUpId, popUpNom, profile }: { popUpId: string; pop
 function PanneauPreparationCommandeProduits({ commandeId, profile, onFermer }: { commandeId: string; profile: Profile; onFermer: () => void }) {
   const { data } = useCommandeDetailProduits(commandeId);
   const { basculerFait, basculerTout, marquerEnvoyee } = useGererPreparationCommandeProduits();
+  const basculerRupture = useBasculerRupture();
 
   if (!data) {
     return (
@@ -625,12 +617,19 @@ function PanneauPreparationCommandeProduits({ commandeId, profile, onFermer }: {
           <Pressable
             key={ligne.id}
             onPress={() => basculerFait.mutate({ ligneId: ligne.id, commandeId, fait: !ligne.fait })}
-            className={`mb-2 flex-row items-center justify-between rounded-xl p-3 ${ligne.fait ? 'bg-emerald-50' : 'bg-slate-50'}`}
+            className={`mb-2 flex-row items-center justify-between gap-2 rounded-xl p-3 ${ligne.rupture ? 'bg-red-50' : ligne.fait ? 'bg-emerald-50' : 'bg-slate-50'}`}
           >
             <View className="flex-1 pr-2">
               <Text className={`text-sm font-semibold ${ligne.fait ? 'text-slate-400 line-through' : 'text-slate-800'}`}>{ligne.libelle}</Text>
               <Text className="text-xs text-slate-400">{LABEL_CATEGORIE[ligne.categorie]} — quantité {ligne.quantite}</Text>
+              {ligne.rupture && <Text className="text-xs font-bold text-red-600">En rupture</Text>}
             </View>
+            {commande.statut === 'demandee' && (
+              <BoutonRupture
+                rupture={ligne.rupture}
+                onPress={() => basculerRupture.mutate({ type: 'produits', commandeId, ligneId: ligne.id, rupture: !ligne.rupture })}
+              />
+            )}
             <CaseACocher coche={ligne.fait} />
           </Pressable>
         ))}
@@ -657,6 +656,7 @@ function PanneauPreparationCommandeProduits({ commandeId, profile, onFermer }: {
 function PanneauConsommablesLocal({ popUpId, profile, onFermer }: { popUpId: string; profile: Profile; onFermer: () => void }) {
   const { data: commandeActive } = useCommandeActiveConsommables(popUpId);
   const { marquerEnvoyee } = useGererCommandeConsommables(popUpId);
+  const basculerRupture = useBasculerRupture();
 
   if (!commandeActive) {
     return (
@@ -671,9 +671,21 @@ function PanneauConsommablesLocal({ popUpId, profile, onFermer }: { popUpId: str
       <Text className="mb-3 text-lg font-bold text-slate-900">Consommables</Text>
       <ScrollView style={{ maxHeight: 420 }}>
         {commandeActive.lignes.map((ligne) => (
-          <View key={ligne.id} className="mb-2 rounded-xl bg-slate-50 p-3">
-            <Text className="text-sm font-semibold text-slate-800">{LABEL_TYPE_CONSOMMABLE[ligne.type]}</Text>
-            {!!ligne.description && <Text className="mt-0.5 text-xs text-slate-400">{ligne.description}</Text>}
+          <View key={ligne.id} className={`mb-2 flex-row items-center gap-2 rounded-xl p-3 ${ligne.rupture ? 'bg-red-50' : 'bg-slate-50'}`}>
+            <View className="flex-1">
+              <Text className="text-sm font-semibold text-slate-800">{LABEL_TYPE_CONSOMMABLE[ligne.type]}</Text>
+              {!!ligne.description && <Text className="mt-0.5 text-xs text-slate-400">{ligne.description}</Text>}
+              {ligne.rupture && <Text className="text-xs font-bold text-red-600">En rupture</Text>}
+            </View>
+            <BoutonRupture
+              rupture={ligne.rupture}
+              onPress={() =>
+                basculerRupture.mutate(
+                  { type: 'consommables', commandeId: commandeActive.commande.id, ligneId: ligne.id, rupture: !ligne.rupture },
+                  { onError: (e) => Alert.alert('Erreur', e instanceof Error ? e.message : "Impossible d'enregistrer.") },
+                )
+              }
+            />
           </View>
         ))}
       </ScrollView>
@@ -874,6 +886,8 @@ export function CommandeGeneraleEcran({
   const estVueLocaleActive = !!popUpLocal && popUpActif === popUpLocal.id && (estAdmin || estAuLocal);
 
   const [commandeOuverte, setCommandeOuverte] = useState<CommandeOuverte>(null);
+  // Historique de toutes les commandes, avec qui les a préparées (2026-12-16).
+  const [ongletLocal, setOngletLocal] = useState<'apreparer' | 'historique'>('apreparer');
   // Nécessaire pour le panneau pin's (basculerFait/basculerTout/validerPrete viennent d'un hook
   // partagé, pas propre à une commande) — récupéré ici plutôt que dans PanneauPreparationCommande
   // lui-même pour rester identique à son usage dans StockScreen.
@@ -890,7 +904,23 @@ export function CommandeGeneraleEcran({
           <Text className="text-center text-sm text-slate-400">Aucun lieu attribué pour l'instant — demande à un admin de t'en attribuer un.</Text>
         </View>
       ) : estVueLocaleActive ? (
-        <VueCommandesLocalGenerale profile={profile} onOuvrir={setCommandeOuverte} />
+        <View className="flex-1">
+          <View className="px-4 pt-4">
+            <BarreOnglets
+              valeur={ongletLocal}
+              onChange={setOngletLocal}
+              options={[
+                { valeur: 'apreparer', label: 'À préparer' },
+                { valeur: 'historique', label: 'Historique' },
+              ]}
+            />
+          </View>
+          {ongletLocal === 'historique' ? (
+            <VueHistoriqueCommandes tous />
+          ) : (
+            <VueCommandesLocalGenerale profile={profile} onOuvrir={setCommandeOuverte} />
+          )}
+        </View>
       ) : (
         <VueCommandePopUp popUpId={popUpActif} popUpNom={popUpActifNom} profile={profile} />
       )}
