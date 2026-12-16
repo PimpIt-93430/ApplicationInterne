@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
 
 import {
+  annulerCommandeConsommables,
   basculerLigneConsommable,
   demanderConsommables,
   fetchCommandeActiveConsommables,
@@ -118,5 +119,13 @@ export function useGererCommandeConsommables(popUpId: string | undefined) {
     onSuccess: invalidateActive,
   });
 
-  return { demander, marquerEnvoyee, marquerRecue, basculerLigne, modifierDescriptionAutre };
+  const annuler = useMutation({
+    mutationFn: (commandeId: string) => annulerCommandeConsommables(commandeId),
+    onSuccess: () => {
+      invalidateActive();
+      queryClient.invalidateQueries({ queryKey: ['consommables-commandes-terminees', popUpId] });
+    },
+  });
+
+  return { demander, marquerEnvoyee, marquerRecue, basculerLigne, modifierDescriptionAutre, annuler };
 }

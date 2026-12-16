@@ -159,3 +159,18 @@ export async function marquerConsommablesRecue(params: { commandeId: string; pro
     .eq('id', params.commandeId);
   if (error) throw error;
 }
+
+/** Annule une demande de consommables encore "demandee" (ex. on vient d'en retirer la dernière
+ * ligne) — même principe que annulerCommandeProduits. */
+export async function annulerCommandeConsommables(commandeId: string): Promise<void> {
+  const { error: errorLignes } = await supabase.from('commande_consommables_lignes').delete().eq('commande_id', commandeId);
+  if (errorLignes) throw errorLignes;
+  const { data, error } = await supabase
+    .from('commandes_consommables')
+    .delete()
+    .eq('id', commandeId)
+    .eq('statut', 'demandee')
+    .select('id');
+  if (error) throw error;
+  if (!data || data.length === 0) throw new Error('Suppression bloquée (demande déjà prise en charge ?)');
+}

@@ -153,3 +153,43 @@ export async function fetchCommandesTermineesProduits(popUpId: string): Promise<
     return { commande, nbLignes: lignes.length };
   });
 }
+
+/** Ajoute des lignes à une demande de Produits déjà envoyée mais pas encore prise en charge par le
+ * local (statut "demandee", RLS migration 0099) — retour utilisateur du 2026-12-16 : « quand les
+ * pop-ups envoient la commande, ils puissent continuer à la modifier ». Un produit déjà présent
+ * voit sa quantité augmentée (nouvelle saisie = besoin en plus) et redevient « à préparer ». */
+export async function ajouterLignesCommandeProduits(params: {
+  commandeId: string;
+  lignesExistantes: CommandeProduitLigne[];
+  lignes: { categorie: CategorieProduit; produitId: string; libelle: string; quantite: number }[];
+}): Promise<void> {
+  const { commandeId, lignesExistantes, lignes } = params;
+  const nouvelles = [];
+  for (const l of lignes) {
+    const existante = lignesExistantes.find((e) => e.produit_id === l.produitId);
+    if (!existante) {
+      nouvelles.push({ commande_id: commandeId, categorie: l.categorie, produit_id: l.produitId, libelle: l.libelle, quantite: l.quantite });
+      continue;
+    }
+    // .select() : une mise à jour bloquée par RLS (commande déjà prise en charge) ne renvoie pas
+    // d'erreur, seulement 0 ligne.
+    const { data, error } = await supabase
+      .from('commande_produits_lignes')
+      .update({ quantite: existante.quantite + l.quantite, fait: false })
+      .eq('id', existante.id)
+      .select('id');
+    if (error) throw error;
+    if (!data || data.length === 0) throw new Error('La commande de produits est déjà en préparation au local.');
+  }
+  if (nouvelles.length > 0) {
+    const { error } = await supabase.from('commande_produits_lignes').insert(nouvelles);
+    if (error) throw error;
+  }
+}
+
+/** Retire une ligne d'une demande de Produits encore "demandee" (même règle que l'ajout). */
+export async function retirerLigneCommandeProduits(ligneId: string): Promise<void> {
+  const { data, error } = await supabase.from('commande_produits_lignes').delete().eq('id', ligneId).select('id');
+  if (error) throw error;
+  if (!data || data.length === 0) throw new Error('La commande de produits est déjà en préparation au local.');
+}

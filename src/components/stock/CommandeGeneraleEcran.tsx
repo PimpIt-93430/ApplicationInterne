@@ -138,6 +138,26 @@ function CarteStatutCommande({
   );
 }
 
+/** Article d'une commande déjà envoyée, avec un bouton pour le retirer (tant que le local ne l'a
+ * pas prise en charge). */
+function LigneEnvoyee({ label, sousLigne, desactive, onRetirer }: { label: string; sousLigne?: string; desactive: boolean; onRetirer: () => void }) {
+  return (
+    <View className="mb-1.5 flex-row items-center justify-between rounded-xl bg-white p-3 shadow-sm">
+      <View className="flex-1 pr-2">
+        <Text className="text-sm font-semibold text-slate-800">{label}</Text>
+        {!!sousLigne && <Text className="text-xs text-slate-400">{sousLigne}</Text>}
+      </View>
+      <Pressable onPress={onRetirer} disabled={desactive} className="rounded-lg bg-red-50 px-3 py-2" accessibilityLabel={`Retirer ${label}`}>
+        <Text className="text-xs font-bold text-red-600">Retirer</Text>
+      </Pressable>
+    </View>
+  );
+}
+
+function TitreAAjouter() {
+  return <Text className="mb-1.5 mt-2 text-xs font-semibold text-indigo-600">À ajouter à la commande :</Text>;
+}
+
 interface HistoriqueItem {
   cle: string;
   categorie: 'Pin\'s' | 'Produits' | 'Consommables';
@@ -155,7 +175,12 @@ function VueCommandePopUp({ popUpId, popUpNom, profile }: { popUpId: string; pop
   // Pin's
   const { data: grille } = useGrillePopUp(popUpId);
   const { data: commandePins } = useCommandeActivePopUp(popUpId);
-  const { envoyer: envoyerPins, marquerRecue: marquerRecuePins } = useGererCommandePopUp(popUpId);
+  const {
+    envoyer: envoyerPins,
+    marquerRecue: marquerRecuePins,
+    basculerLigne: basculerLignePin,
+    annuler: annulerPins,
+  } = useGererCommandePopUp(popUpId);
   const lignesPins = useMemo(() => calculerCommandes(grille ?? []), [grille]);
   const [pinsExclus, setPinsExclus] = useState<Set<string>>(new Set());
   // Quantité par pin — même store que le bouton "Voir la commande et ajuster les quantités" de
@@ -170,16 +195,71 @@ function VueCommandePopUp({ popUpId, popUpNom, profile }: { popUpId: string; pop
   // Produits
   const { lignes: produitsCandidats, chargement: chargementCatalogue } = useProduitsACommander(saisies);
   const { data: commandeProduits } = useCommandeActiveProduits(popUpId);
-  const { envoyer: envoyerProduits, marquerRecue: marquerRecueProduits } = useGererCommandeProduits(popUpId);
+  const {
+    envoyer: envoyerProduits,
+    marquerRecue: marquerRecueProduits,
+    ajouterLignes: ajouterLignesProduits,
+    retirerLigne: retirerLigneProduit,
+    annuler: annulerProduits,
+  } = useGererCommandeProduits(popUpId);
   const [produitsExclus, setProduitsExclus] = useState<Set<string>>(new Set());
 
   // Consommables — ceux cochés dans la case Consommables, décochables ici pour cet envoi.
   const { data: commandeConsommables } = useCommandeActiveConsommables(popUpId);
-  const { demander: demanderConsommables, marquerRecue: marquerRecueConsommables } = useGererCommandeConsommables(popUpId);
+  const {
+    demander: demanderConsommables,
+    marquerRecue: marquerRecueConsommables,
+    basculerLigne: basculerLigneConso,
+    annuler: annulerConsommables,
+  } = useGererCommandeConsommables(popUpId);
   const saisieConsommables = saisies.find((s) => s.categorie === 'consommables');
   const consommablesSaisis = Object.keys(saisieConsommables?.quantites ?? {}) as TypeConsommable[];
   const [consommablesExclus, setConsommablesExclus] = useState<Set<TypeConsommable>>(new Set());
-  const consommablesChoisis = consommablesSaisis.filter((t) => !consommablesExclus.has(t));
+
+  // Retour utilisateur du 2026-12-16 : une commande envoyée reste modifiable (ajout et retrait)
+  // tant que le local ne l'a pas prise en charge — même règle que la base (RLS 0042, 0043, 0099) :
+  // pin's au statut "envoyee", produits et consommables au statut "demandee".
+  const pinsModifiables = commandePins?.commande.statut === 'envoyee';
+  const produitsModifiables = commandeProduits?.commande.statut === 'demandee';
+  const consommablesModifiables = commandeConsommables?.commande.statut === 'demandee';
+  const peutAjouterProduits = !commandeProduits || produitsModifiables;
+  // Pin's encore signalés « à commander » mais pas déjà dans la commande envoyée (le signalement
+  // des boîtes reste actif jusqu'à la réception).
+  const pinsDejaCommandes = new Set((commandePins?.lignes ?? []).map((l) => l.pin_id));
+  const pinsCandidats = !commandePins ? lignesPins : pinsModifiables ? lignesPins.filter((l) => !pinsDejaCommandes.has(l.pin.id)) : [];
+  const consommablesDejaDemandes = new Set((commandeConsommables?.lignes ?? []).map((l) => l.type));
+  const consommablesCandidats = !commandeConsommables
+    ? consommablesSaisis
+    : consommablesModifiables
+      ? consommablesSaisis.filter((t) => !consommablesDejaDemandes.has(t))
+      : [];
+  const consommablesChoisis = consommablesCandidats.filter((t) => !consommablesExclus.has(t));
+  const [retraitEnCours, setRetraitEnCours] = useState(false);
+
+  /** Retire une ligne d'une commande déjà envoyée ; la dernière ligne retirée annule la commande. */
+  const retirer = (libelle: string, estDerniere: boolean, action: () => Promise<unknown>) => {
+    Alert.alert(
+      'Retirer de la commande',
+      estDerniere ? `${libelle} est le dernier article : la commande de cette partie sera annulée.` : `Retirer ${libelle} de la commande ?`,
+      [
+        { text: 'Annuler', style: 'cancel' },
+        {
+          text: 'Retirer',
+          style: 'destructive',
+          onPress: async () => {
+            setRetraitEnCours(true);
+            try {
+              await action();
+            } catch (e) {
+              Alert.alert('Erreur', e instanceof Error ? e.message : "Impossible de retirer l'article.");
+            } finally {
+              setRetraitEnCours(false);
+            }
+          },
+        },
+      ],
+    );
+  };
 
   // Historique
   const { data: histoPins } = useCommandesTerminees(popUpId);
@@ -195,16 +275,18 @@ function VueCommandePopUp({ popUpId, popUpNom, profile }: { popUpId: string; pop
     return items.sort((a, b) => (a.date < b.date ? 1 : -1));
   }, [histoPins, histoProduits, histoConsommables]);
 
-  const lignesPinsRetenues = lignesPins.filter((l) => !pinsExclus.has(l.pin.id));
-  const produitsRetenus = produitsCandidats.filter((l) => !produitsExclus.has(l.produitId));
+  const lignesPinsRetenues = pinsCandidats.filter((l) => !pinsExclus.has(l.pin.id));
+  const produitsRetenus = peutAjouterProduits ? produitsCandidats.filter((l) => !produitsExclus.has(l.produitId)) : [];
 
-  const totalRetenu = (commandePins ? 0 : lignesPinsRetenues.length) + (commandeProduits ? 0 : produitsRetenus.length) + (commandeConsommables ? 0 : consommablesChoisis.length);
+  const totalRetenu = lignesPinsRetenues.length + produitsRetenus.length + consommablesChoisis.length;
+  const dejaEnvoyee = !!(commandePins || commandeProduits || commandeConsommables);
   // Catégories saisies qui partiront avec cet envoi (et seront donc remises "à faire") — y compris
-  // celles validées à 0 ("rien à commander"), du moment que leur famille n'a pas déjà une commande
-  // en vol (sinon la saisie est gardée pour la prochaine fois).
+  // celles validées à 0 ("rien à commander"), du moment que leur famille peut encore recevoir des
+  // articles (pas de commande en vol, ou une commande encore modifiable) ; sinon la saisie est
+  // gardée pour la prochaine fois.
   const saisiesAEffacer: CategorieSaisieStock[] = saisies
     .map((s) => s.categorie)
-    .filter((c) => (c === 'consommables' ? !commandeConsommables : !commandeProduits));
+    .filter((c) => (c === 'consommables' ? !commandeConsommables || consommablesModifiables : peutAjouterProduits));
   // Jamais pendant un chargement : sans le catalogue, les saisies produits seraient effacées sans
   // que leurs lignes partent dans la commande.
   const peutEnvoyer = !chargementStatuts && !chargementCatalogue && (totalRetenu > 0 || saisiesAEffacer.length > 0);
@@ -214,27 +296,48 @@ function VueCommandePopUp({ popUpId, popUpNom, profile }: { popUpId: string; pop
     if (!profile || !peutEnvoyer) return;
     setEnvoiEnCours(true);
     try {
-      if (!commandePins && lignesPinsRetenues.length > 0) {
-        await envoyerPins.mutateAsync({
-          profileId: profile.id,
-          lignes: lignesPinsRetenues.map((l) => ({ pinId: l.pin.id, quantite: quantites[l.pin.id] ?? 100 })),
-        });
+      if (lignesPinsRetenues.length > 0) {
+        if (!commandePins) {
+          await envoyerPins.mutateAsync({
+            profileId: profile.id,
+            lignes: lignesPinsRetenues.map((l) => ({ pinId: l.pin.id, quantite: quantites[l.pin.id] ?? 100 })),
+          });
+        } else if (pinsModifiables) {
+          for (const l of lignesPinsRetenues) {
+            await basculerLignePin.mutateAsync({
+              commandeId: commandePins.commande.id,
+              pinId: l.pin.id,
+              inclus: true,
+              quantite: quantites[l.pin.id] ?? 100,
+            });
+          }
+        }
         reinitialiserQuantites(lignesPinsRetenues.map((l) => l.pin.id));
       }
-      if (!commandeProduits && produitsRetenus.length > 0) {
-        await envoyerProduits.mutateAsync({
-          profileId: profile.id,
-          lignes: produitsRetenus.map((l) => ({ categorie: l.categorie, produitId: l.produitId, libelle: l.libelle, quantite: l.quantite })),
-        });
+      const lignesProduits = produitsRetenus.map((l) => ({ categorie: l.categorie, produitId: l.produitId, libelle: l.libelle, quantite: l.quantite }));
+      if (lignesProduits.length > 0) {
+        if (!commandeProduits) {
+          await envoyerProduits.mutateAsync({ profileId: profile.id, lignes: lignesProduits });
+        } else if (produitsModifiables) {
+          await ajouterLignesProduits.mutateAsync({
+            commandeId: commandeProduits.commande.id,
+            lignesExistantes: commandeProduits.lignes,
+            lignes: lignesProduits,
+          });
+        }
       }
-      if (!commandeConsommables && consommablesChoisis.length > 0) {
-        await demanderConsommables.mutateAsync({
-          profileId: profile.id,
-          lignes: consommablesChoisis.map((type) => ({
-            type,
-            description: type === 'autre' ? (saisieConsommables?.description_autre ?? null) : null,
-          })),
-        });
+      const lignesConsommables = consommablesChoisis.map((type) => ({
+        type,
+        description: type === 'autre' ? (saisieConsommables?.description_autre ?? null) : null,
+      }));
+      if (lignesConsommables.length > 0) {
+        if (!commandeConsommables) {
+          await demanderConsommables.mutateAsync({ profileId: profile.id, lignes: lignesConsommables });
+        } else if (consommablesModifiables) {
+          for (const l of lignesConsommables) {
+            await basculerLigneConso.mutateAsync({ commandeId: commandeConsommables.commande.id, ...l, inclus: true });
+          }
+        }
       }
       // Remet les cases à faire pour la prochaine commande.
       await supprimerSaisies.mutateAsync(saisiesAEffacer);
@@ -253,10 +356,14 @@ function VueCommandePopUp({ popUpId, popUpNom, profile }: { popUpId: string; pop
       nonVertes.length > 0
         ? `\n\nAttention, pas encore fait : ${nonVertes.map((c) => LABEL_COLONNE[c]).join(', ')}.`
         : '';
-    Alert.alert('Envoyer la commande au local', `Le local va préparer tout ça pour ${popUpNom}.${resteAFaire}`, [
-      { text: 'Annuler', style: 'cancel' },
-      { text: nonVertes.length > 0 ? 'Envoyer quand même' : 'Envoyer', onPress: envoyerTout },
-    ]);
+    Alert.alert(
+      dejaEnvoyee ? 'Ajouter à la commande' : 'Envoyer la commande au local',
+      `${dejaEnvoyee ? 'Ces articles s’ajoutent à la commande déjà envoyée' : 'Le local va préparer tout ça'} pour ${popUpNom}.${resteAFaire}`,
+      [
+        { text: 'Annuler', style: 'cancel' },
+        { text: nonVertes.length > 0 ? 'Envoyer quand même' : 'Envoyer', onPress: envoyerTout },
+      ],
+    );
   };
 
   return (
@@ -291,27 +398,43 @@ function VueCommandePopUp({ popUpId, popUpNom, profile }: { popUpId: string; pop
       ) : (
         <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40 }}>
           <Text className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-400">Pin's</Text>
-          {commandePins ? (
-            commandePins.commande.statut === 'prete' ? (
-              <CarteStatutCommande
-                titre="Pin's — prête"
-                texte="À récupérer au local."
-                couleur="emerald"
-                onPress={() =>
-                  Alert.alert('Commande reçue', 'Confirmer que la commande de pin\'s a bien été récupérée ?', [
-                    { text: 'Annuler', style: 'cancel' },
-                    { text: 'Confirmer', onPress: () => marquerRecuePins.mutate({ commandeId: commandePins.commande.id, profileId: profile.id }) },
-                  ])
-                }
-              />
-            ) : (
-              <CarteStatutCommande titre="Pin's — envoyée" texte="En préparation par le local." couleur="amber" />
-            )
-          ) : lignesPins.length === 0 ? (
-            <Text className="mb-4 text-sm text-slate-400">Rien à commander pour l'instant.</Text>
+          {commandePins && !pinsModifiables ? (
+            <CarteStatutCommande
+              titre="Pin's — prête"
+              texte="À récupérer au local."
+              couleur="emerald"
+              onPress={() =>
+                Alert.alert('Commande reçue', 'Confirmer que la commande de pin\'s a bien été récupérée ?', [
+                  { text: 'Annuler', style: 'cancel' },
+                  { text: 'Confirmer', onPress: () => marquerRecuePins.mutate({ commandeId: commandePins.commande.id, profileId: profile.id }) },
+                ])
+              }
+            />
           ) : (
             <View className="mb-4">
-              {lignesPins.map((l) => (
+              {commandePins && (
+                <>
+                  <CarteStatutCommande titre="Pin's — envoyée" texte="Pas encore préparée : tu peux encore retirer ou ajouter des pin's." couleur="amber" />
+                  {commandePins.lignes.map((l) => (
+                    <LigneEnvoyee
+                      key={l.id}
+                      label={l.pin.nom}
+                      sousLigne={`${l.quantite} envoyés`}
+                      desactive={retraitEnCours}
+                      onRetirer={() =>
+                        retirer(l.pin.nom, commandePins.lignes.length === 1, async () => {
+                          setPinsExclus((prev) => new Set(prev).add(l.pin_id));
+                          await basculerLignePin.mutateAsync({ commandeId: commandePins.commande.id, pinId: l.pin_id, inclus: false });
+                          if (commandePins.lignes.length === 1) await annulerPins.mutateAsync(commandePins.commande.id);
+                        })
+                      }
+                    />
+                  ))}
+                  {pinsCandidats.length > 0 && <TitreAAjouter />}
+                </>
+              )}
+              {!commandePins && pinsCandidats.length === 0 && <Text className="text-sm text-slate-400">Rien à commander pour l'instant.</Text>}
+              {pinsCandidats.map((l) => (
                 <LigneCheckable
                   key={l.pin.id}
                   label={l.pin.nom}
@@ -333,26 +456,42 @@ function VueCommandePopUp({ popUpId, popUpNom, profile }: { popUpId: string; pop
           <Text className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-400">
             Produits (chaussures, coques, sacs, lanières)
           </Text>
-          {commandeProduits ? (
-            commandeProduits.commande.statut === 'envoyee' ? (
-              <CarteStatutCommande
-                titre="Produits — prête"
-                texte="À récupérer au local."
-                couleur="emerald"
-                onPress={() =>
-                  Alert.alert('Commande reçue', 'Confirmer que la commande de produits a bien été récupérée ?', [
-                    { text: 'Annuler', style: 'cancel' },
-                    { text: 'Confirmer', onPress: () => marquerRecueProduits.mutate({ commandeId: commandeProduits.commande.id, profileId: profile.id }) },
-                  ])
-                }
-              />
-            ) : (
-              <CarteStatutCommande titre="Produits — demandée" texte="En préparation par le local." couleur="amber" />
-            )
-          ) : produitsCandidats.length === 0 ? (
-            <Text className="mb-4 text-sm text-slate-400">Rien à commander pour l'instant.</Text>
+          {commandeProduits && !produitsModifiables ? (
+            <CarteStatutCommande
+              titre="Produits — prête"
+              texte="À récupérer au local."
+              couleur="emerald"
+              onPress={() =>
+                Alert.alert('Commande reçue', 'Confirmer que la commande de produits a bien été récupérée ?', [
+                  { text: 'Annuler', style: 'cancel' },
+                  { text: 'Confirmer', onPress: () => marquerRecueProduits.mutate({ commandeId: commandeProduits.commande.id, profileId: profile.id }) },
+                ])
+              }
+            />
           ) : (
             <View className="mb-4">
+              {commandeProduits && (
+                <>
+                  <CarteStatutCommande titre="Produits — demandée" texte="Pas encore préparée : tu peux encore retirer ou ajouter des produits." couleur="amber" />
+                  {commandeProduits.lignes.map((l) => (
+                    <LigneEnvoyee
+                      key={l.id}
+                      label={l.libelle}
+                      sousLigne={`${LABEL_CATEGORIE[l.categorie]} — quantité ${l.quantite}`}
+                      desactive={retraitEnCours}
+                      onRetirer={() =>
+                        retirer(l.libelle, commandeProduits.lignes.length === 1, () =>
+                          commandeProduits.lignes.length === 1
+                            ? annulerProduits.mutateAsync(commandeProduits.commande.id)
+                            : retirerLigneProduit.mutateAsync(l.id),
+                        )
+                      }
+                    />
+                  ))}
+                  {produitsCandidats.length > 0 && <TitreAAjouter />}
+                </>
+              )}
+              {!commandeProduits && produitsCandidats.length === 0 && <Text className="text-sm text-slate-400">Rien à commander pour l'instant.</Text>}
               {produitsCandidats.map((l) => (
                 <LigneCheckable
                   key={l.produitId}
@@ -373,27 +512,50 @@ function VueCommandePopUp({ popUpId, popUpNom, profile }: { popUpId: string; pop
           )}
 
           <Text className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-400">Consommables</Text>
-          {commandeConsommables ? (
-            commandeConsommables.commande.statut === 'envoyee' ? (
-              <CarteStatutCommande
-                titre="Consommables — prêts"
-                texte="À récupérer au local."
-                couleur="emerald"
-                onPress={() =>
-                  Alert.alert('Commande reçue', 'Confirmer que les consommables ont bien été récupérés ?', [
-                    { text: 'Annuler', style: 'cancel' },
-                    { text: 'Confirmer', onPress: () => marquerRecueConsommables.mutate({ commandeId: commandeConsommables.commande.id, profileId: profile.id }) },
-                  ])
-                }
-              />
-            ) : (
-              <CarteStatutCommande titre="Consommables — demandés" texte="En préparation par le local." couleur="amber" />
-            )
-          ) : consommablesSaisis.length === 0 ? (
-            <Text className="mb-4 text-sm text-slate-400">Rien à commander pour l'instant.</Text>
+          {commandeConsommables && !consommablesModifiables ? (
+            <CarteStatutCommande
+              titre="Consommables — prêts"
+              texte="À récupérer au local."
+              couleur="emerald"
+              onPress={() =>
+                Alert.alert('Commande reçue', 'Confirmer que les consommables ont bien été récupérés ?', [
+                  { text: 'Annuler', style: 'cancel' },
+                  { text: 'Confirmer', onPress: () => marquerRecueConsommables.mutate({ commandeId: commandeConsommables.commande.id, profileId: profile.id }) },
+                ])
+              }
+            />
           ) : (
             <View className="mb-4">
-              {consommablesSaisis.map((type) => (
+              {commandeConsommables && (
+                <>
+                  <CarteStatutCommande titre="Consommables — demandés" texte="Pas encore préparés : tu peux encore en retirer ou en ajouter." couleur="amber" />
+                  {commandeConsommables.lignes.map((l) => (
+                    <LigneEnvoyee
+                      key={l.id}
+                      label={LABEL_TYPE_CONSOMMABLE[l.type]}
+                      sousLigne={l.description ?? undefined}
+                      desactive={retraitEnCours}
+                      onRetirer={() =>
+                        retirer(LABEL_TYPE_CONSOMMABLE[l.type], commandeConsommables.lignes.length === 1, () =>
+                          commandeConsommables.lignes.length === 1
+                            ? annulerConsommables.mutateAsync(commandeConsommables.commande.id)
+                            : basculerLigneConso.mutateAsync({
+                                commandeId: commandeConsommables.commande.id,
+                                type: l.type,
+                                description: null,
+                                inclus: false,
+                              }),
+                        )
+                      }
+                    />
+                  ))}
+                  {consommablesCandidats.length > 0 && <TitreAAjouter />}
+                </>
+              )}
+              {!commandeConsommables && consommablesCandidats.length === 0 && (
+                <Text className="text-sm text-slate-400">Rien à commander pour l'instant.</Text>
+              )}
+              {consommablesCandidats.map((type) => (
                 <LigneCheckable
                   key={type}
                   label={LABEL_TYPE_CONSOMMABLE[type]}
@@ -423,7 +585,7 @@ function VueCommandePopUp({ popUpId, popUpNom, profile }: { popUpId: string; pop
             className={`mt-2 items-center rounded-2xl py-4 ${!peutEnvoyer ? 'bg-slate-200' : 'bg-indigo-600'}`}
           >
             <Text className={`text-base font-bold ${!peutEnvoyer ? 'text-slate-500' : 'text-white'}`}>
-              {envoiEnCours ? 'Envoi…' : `Envoyer la commande${totalRetenu > 0 ? ` (${totalRetenu})` : ''}`}
+              {envoiEnCours ? 'Envoi…' : `${dejaEnvoyee ? 'Ajouter à la commande' : 'Envoyer la commande'}${totalRetenu > 0 ? ` (${totalRetenu})` : ''}`}
             </Text>
           </Pressable>
         </ScrollView>

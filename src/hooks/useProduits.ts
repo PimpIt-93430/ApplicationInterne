@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
 
 import {
+  ajouterLignesCommandeProduits,
   annulerCommandeProduits,
   basculerLigneCommandeProduitFait,
   basculerToutesLignesCommandeProduits,
@@ -12,10 +13,11 @@ import {
   fetchCommandesTermineesProduits,
   marquerCommandeProduitsEnvoyee,
   marquerCommandeProduitsRecue,
+  retirerLigneCommandeProduits,
   type CommandeProduitsAvecLignes,
 } from '@/api/produits';
 import { supabase } from '@/api/supabaseClient';
-import type { CategorieProduit } from '@/types/database.types';
+import type { CategorieProduit, CommandeProduitLigne } from '@/types/database.types';
 
 // Commande de Produits en cours pour ce pop-up — realtime pour que le statut se mette à jour sans
 // recharger l'écran (même pattern que useCommandeActivePopUp/useCommandeActiveConsommables).
@@ -141,7 +143,22 @@ export function useGererCommandeProduits(popUpId: string | undefined) {
     },
   });
 
-  return { envoyer, annuler, marquerRecue };
+  // Modifier une demande déjà envoyée tant que le local ne l'a pas prise en charge (2026-12-16).
+  const ajouterLignes = useMutation({
+    mutationFn: (params: {
+      commandeId: string;
+      lignesExistantes: CommandeProduitLigne[];
+      lignes: { categorie: CategorieProduit; produitId: string; libelle: string; quantite: number }[];
+    }) => ajouterLignesCommandeProduits(params),
+    onSuccess: invalidateActive,
+  });
+
+  const retirerLigne = useMutation({
+    mutationFn: (ligneId: string) => retirerLigneCommandeProduits(ligneId),
+    onSuccess: invalidateActive,
+  });
+
+  return { envoyer, annuler, marquerRecue, ajouterLignes, retirerLigne };
 }
 
 // Côté local : préparer une commande de Produits (cocher ligne par ligne), puis la marquer envoyée.
