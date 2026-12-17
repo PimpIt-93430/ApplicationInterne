@@ -125,6 +125,13 @@ function mapperCommandePourCache(o: Record<string, any>) {
       sku: li.sku || null,
       quantite: li.quantity,
       productId: li.product_id ?? null,
+      // Mêmes champs que le Hub (lib/shopify.ts) — cf. incident du 2026-12-17 : sans eux, cette
+      // vérification réécrivait chaque nuit les commandes des derniers jours SANS les propriétés de
+      // ligne, effaçant la photo des pin's perso (page Hub « Pin's perso à imprimer » vide).
+      variantId: li.variant_id ?? null,
+      proprietes: ((li.properties ?? []) as Array<{ name?: string; value?: unknown }>)
+        .filter((p) => p.name && !p.name.startsWith('_') && p.value != null && String(p.value).trim() !== '')
+        .map((p) => ({ nom: String(p.name), valeur: String(p.value) })),
     })),
     fulfillments,
     shopify_updated_at: o.updated_at,
@@ -204,7 +211,17 @@ Deno.serve(async (req: Request) => {
   }
 
   try {
-    const depuisIso = new Date(Date.now() - NB_JOURS_FENETRE * 24 * 60 * 60 * 1000).toISOString();
+    // Fenêtre élargissable ponctuellement ({"jours": n} dans le corps, 120 max) pour un rattrapage
+    // (ex. remettre les photos de pin's perso effacées, 2026-12-17) ; le cron garde 3 jours.
+    let nbJours = NB_JOURS_FENETRE;
+    try {
+      const corps = await req.json();
+      const demande = Number(corps?.jours);
+      if (Number.isFinite(demande) && demande > 0) nbJours = Math.min(120, Math.floor(demande));
+    } catch {
+      // corps vide ou pas du JSON : fenêtre par défaut
+    }
+    const depuisIso = new Date(Date.now() - nbJours * 24 * 60 * 60 * 1000).toISOString();
     let url: string | null =
       `https://${shopifyStore}/admin/api/${API_VERSION}/orders.json?status=any&created_at_min=${encodeURIComponent(depuisIso)}&limit=250`;
     const commandesBrutes: Record<string, any>[] = [];
@@ -237,8 +254,8 @@ Deno.serve(async (req: Request) => {
 
     const message =
       lotsEnEchec.length > 0
-        ? `${commandes.length} commande(s) vérifiée(s) sur ${NB_JOURS_FENETRE} jours — échec partiel : ${lotsEnEchec.join(' | ')}`
-        : `${commandes.length} commande(s) vérifiée(s)/remise(s) à jour sur ${NB_JOURS_FENETRE} jours, aucune manquante détectée`;
+        ? `${commandes.length} commande(s) vérifiée(s) sur ${nbJours} jours — échec partiel : ${lotsEnEchec.join(' | ')}`
+        : `${commandes.length} commande(s) vérifiée(s)/remise(s) à jour sur ${nbJours} jours, aucune manquante détectée`;
     await journaliser(lotsEnEchec.length === 0, message, commandes.length);
     return reponseJson({ verifiees: commandes.length, lotsEnEchec }, lotsEnEchec.length === 0 ? 200 : 207);
   } catch (e) {
