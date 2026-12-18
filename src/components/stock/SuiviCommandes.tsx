@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, Pressable, ScrollView, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Modal, Pressable, ScrollView, Text, View } from 'react-native';
 import { format } from 'date-fns';
 import { fr } from 'date-fns/locale';
 
@@ -170,7 +170,10 @@ export function PanneauReceptionCommande({ popUpId, onFermer }: { popUpId: strin
     }
   };
 
+  // Dans une vraie fenêtre (Modal) : ouvert depuis le bandeau « Commande prête au local », le
+  // panneau restait sous les cases Pin's / Chaussures dessinées après lui (retour du 2026-12-18).
   return (
+    <Modal visible transparent animationType="fade" onRequestClose={onFermer}>
     <FeuilleModale onClose={onFermer}>
       <Text className="mb-1 text-lg font-bold text-slate-900">Réception de la commande</Text>
       <Text className="mb-3 text-sm text-slate-500">Coche chaque article bien arrivé. Les ruptures du local sont en rouge.</Text>
@@ -240,6 +243,7 @@ export function PanneauReceptionCommande({ popUpId, onFermer }: { popUpId: strin
         <Text className="font-semibold text-indigo-600">Fermer</Text>
       </Pressable>
     </FeuilleModale>
+    </Modal>
   );
 }
 

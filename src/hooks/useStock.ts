@@ -30,6 +30,7 @@ import {
   validerCommandePrete,
   validerRemplissageBoite,
   type CommandeAvecLignes,
+  type CommandeResume,
 } from '@/api/stock';
 import { supabase } from '@/api/supabaseClient';
 import type { StockPin } from '@/types/database.types';
@@ -407,6 +408,10 @@ export function useGererPreparationCommande() {
       lignes: { pinId: string; fait: boolean }[];
     }) => validerCommandePrete(params),
     onSuccess: (_data, params) => {
+      // Retirée de la liste du local tout de suite, sans attendre le rechargement.
+      queryClient.setQueryData<CommandeResume[]>(['stock-commandes-local'], (liste) =>
+        liste?.filter((c) => c.commande.id !== params.commandeId),
+      );
       queryClient.invalidateQueries({ queryKey: ['stock-commandes-local'] });
       queryClient.invalidateQueries({ queryKey: ['stock-commande-detail', params.commandeId] });
       queryClient.invalidateQueries({ queryKey: ['stock-commande-active', params.popUpId] });

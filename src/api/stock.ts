@@ -237,7 +237,9 @@ export async function fetchCommandesEnAttenteLocal(): Promise<CommandeResume[]> 
   const { data, error } = await supabase
     .from('commandes_pop_up')
     .select('*, pop_up:pop_ups(nom), lignes:commande_lignes(fait)')
-    .in('statut', ['envoyee', 'prete'])
+    // Seulement celles à préparer (retour du 2026-12-18) : une fois validée « prête », la commande
+    // quitte la liste du local tout de suite, comme pour les produits (statut 'demandee').
+    .eq('statut', 'envoyee')
     .order('envoyee_at', { ascending: true });
   if (error) throw error;
   return (
