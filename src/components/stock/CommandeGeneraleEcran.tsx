@@ -14,7 +14,11 @@ import {
   useConsommablesEnAttenteLocal,
   useGererCommandeConsommables,
 } from '@/hooks/useConsommables';
+import { useQueryClient } from '@tanstack/react-query';
+
+import { envoyerCommandeChaussures } from '@/api/chaussures';
 import { useCatalogueProduits } from '@/hooks/useCatalogueProduits';
+import { useBesoinsChaussures } from '@/hooks/useChaussures';
 import { useGererSaisiesCommande } from '@/hooks/useSaisiesCommande';
 import { useStatutsStock, type CategorieColonneStock } from '@/hooks/useStatutsStock';
 import {
@@ -191,6 +195,12 @@ function VueCommandePopUp({ popUpId, popUpNom, profile }: { popUpId: string; pop
     annuler: annulerProduits,
   } = useGererCommandeProduits(popUpId);
   const [produitsExclus, setProduitsExclus] = useState<Set<string>>(new Set());
+  // Chaussures avec compteur (migration 0165) : envoyées par le calcul des ventes, pas en lignes
+  // fixes ; modifiables tant que le local n'a pas commencé la préparation.
+  const queryClient = useQueryClient();
+  const { compteurActif: compteurChaussures } = useBesoinsChaussures(popUpId);
+  const chaussuresModifiables =
+    !commandeProduits || (commandeProduits.commande.statut === 'demandee' && !commandeProduits.commande.chaussures_figee_le);
 
   // Consommables — ceux cochés dans la case Consommables, décochables ici pour cet envoi.
   const { data: commandeConsommables } = useCommandeActiveConsommables(popUpId);
@@ -261,7 +271,13 @@ function VueCommandePopUp({ popUpId, popUpNom, profile }: { popUpId: string; pop
   // gardée pour la prochaine fois.
   const saisiesAEffacer: CategorieSaisieStock[] = saisies
     .map((s) => s.categorie)
-    .filter((c) => (c === 'consommables' ? !commandeConsommables || consommablesModifiables : peutAjouterProduits));
+    .filter((c) =>
+      c === 'consommables'
+        ? !commandeConsommables || consommablesModifiables
+        : c === 'chaussures' && compteurChaussures
+          ? chaussuresModifiables
+          : peutAjouterProduits,
+    );
   // Jamais pendant un chargement : sans le catalogue, les saisies produits seraient effacées sans
   // que leurs lignes partent dans la commande.
   const peutEnvoyer = !chargementStatuts && !chargementCatalogue && (totalRetenu > 0 || saisiesAEffacer.length > 0);
@@ -289,7 +305,9 @@ function VueCommandePopUp({ popUpId, popUpNom, profile }: { popUpId: string; pop
         }
         reinitialiserQuantites(lignesPinsRetenues.map((l) => l.pin.id));
       }
-      const lignesProduits = produitsRetenus.map((l) => ({ categorie: l.categorie, produitId: l.produitId, libelle: l.libelle, quantite: l.quantite }));
+      const lignesProduits = produitsRetenus
+        .filter((l) => !(compteurChaussures && l.categorie === 'chaussures'))
+        .map((l) => ({ categorie: l.categorie, produitId: l.produitId, libelle: l.libelle, quantite: l.quantite }));
       if (lignesProduits.length > 0) {
         if (!commandeProduits) {
           await envoyerProduits.mutateAsync({ profileId: profile.id, lignes: lignesProduits });
@@ -300,6 +318,21 @@ function VueCommandePopUp({ popUpId, popUpNom, profile }: { popUpId: string; pop
             lignes: lignesProduits,
           });
         }
+      }
+      // Paires : le calcul des ventes fait les lignes ; l'écart tapé par le pop-up est gardé. Une
+      // paire décochée ici part à 0.
+      const saisieChaussures = saisies.find((s) => s.categorie === 'chaussures');
+      if (compteurChaussures && saisieChaussures && chaussuresModifiables && popUpId) {
+        const quantitesChaussures = Object.fromEntries(
+          Object.entries(saisieChaussures.quantites).map(([id, q]) => [id, produitsExclus.has(id) ? 0 : q]),
+        );
+        await envoyerCommandeChaussures({
+          popUpId,
+          quantites: quantitesChaussures,
+          reference: saisieChaussures.reference_auto ?? {},
+        });
+        await queryClient.invalidateQueries({ queryKey: ['produits-commande-active', popUpId] });
+        await queryClient.invalidateQueries({ queryKey: ['chaussures-besoins', popUpId] });
       }
       const lignesConsommables = consommablesChoisis.map((type) => ({
         type,

@@ -1,14 +1,26 @@
-import { useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 
 import { EnteteRetour } from '@/components/nav/EnteteRetour';
+import { useBesoinsChaussures } from '@/hooks/useChaussures';
 import { LABEL_CATEGORIE_PRODUIT, useCatalogueProduits, type GroupeProduit } from '@/hooks/useCatalogueProduits';
 import { usePopUps } from '@/hooks/usePopUps';
 import { useGererSaisiesCommande, useSaisiesCommande } from '@/hooks/useSaisiesCommande';
-import type { CategorieProduit, Profile } from '@/types/database.types';
+import type { BesoinChaussure, CategorieProduit, Profile } from '@/types/database.types';
 
-/** Une case quantité — vide = 0 (rien à commander pour cette variante). */
-function CelluleQuantite({ label, valeur, onChange }: { label: string; valeur: string; onChange: (texte: string) => void }) {
+/** Une case quantité — vide = 0 (rien à commander pour cette variante). `indication` : sous la
+ * case, ce que le calcul des ventes propose (chaussures avec compteur, migration 0165). */
+function CelluleQuantite({
+  label,
+  valeur,
+  onChange,
+  indication,
+}: {
+  label: string;
+  valeur: string;
+  onChange: (texte: string) => void;
+  indication?: string;
+}) {
   const remplie = (Number(valeur) || 0) > 0;
   return (
     <View className="items-center">
@@ -22,6 +34,7 @@ function CelluleQuantite({ label, valeur, onChange }: { label: string; valeur: s
           remplie ? 'border-emerald-300 bg-emerald-50 text-emerald-700' : 'border-slate-200 bg-white text-slate-700'
         }`}
       />
+      {indication ? <Text className="mt-0.5 text-[10px] font-semibold text-pink-600">{indication}</Text> : null}
     </View>
   );
 }
@@ -44,13 +57,17 @@ export function SaisieProduitsScreen({
   const { data: popUps } = usePopUps();
   const { groupes, chargement: chargementCatalogue } = useCatalogueProduits();
   const { data: saisies, isLoading: chargementSaisies } = useSaisiesCommande(popUpId);
+  // Chaussures : stock recompté avec les ventes SumUp, si le compteur est démarré dans le Hub.
+  const besoins = useBesoinsChaussures(categorie === 'chaussures' ? popUpId : undefined);
+  const chargementBesoins = categorie === 'chaussures' && besoins.isLoading;
+  const saisie = saisies?.find((s) => s.categorie === categorie);
 
   return (
     <View className="flex-1 bg-slate-50">
       <EnteteRetour titre={LABEL_CATEGORIE_PRODUIT[categorie]} onRetour={onRetour} />
       <Text className="px-4 pt-2 text-sm font-semibold text-slate-500">{popUps?.find((p) => p.id === popUpId)?.nom ?? '—'}</Text>
 
-      {chargementCatalogue || chargementSaisies ? (
+      {chargementCatalogue || chargementSaisies || chargementBesoins ? (
         <View className="flex-1 items-center justify-center">
           <ActivityIndicator size="large" color="#6366F1" />
         </View>
@@ -60,9 +77,19 @@ export function SaisieProduitsScreen({
           popUpId={popUpId}
           profile={profile}
           groupesCategorie={groupes[categorie]}
-          quantitesInitiales={saisies?.find((s) => s.categorie === categorie)?.quantites ?? {}}
-          dejaValidee={!!saisies?.some((s) => s.categorie === categorie)}
+          quantitesInitiales={saisie?.quantites ?? {}}
+          dejaValidee={!!saisie}
           onValide={onRetour}
+          compteur={
+            besoins.compteurActif
+              ? {
+                  besoins: besoins.data ?? [],
+                  referenceSaisie: saisie?.reference_auto ?? null,
+                  actualiser: () => besoins.actualiser.mutateAsync(),
+                  actualisationEnCours: besoins.actualiser.isPending,
+                }
+              : undefined
+          }
         />
       )}
     </View>
@@ -80,6 +107,7 @@ function FormulaireQuantites({
   quantitesInitiales,
   dejaValidee,
   onValide,
+  compteur,
 }: {
   categorie: CategorieProduit;
   popUpId: string | undefined;
@@ -88,11 +116,65 @@ function FormulaireQuantites({
   quantitesInitiales: Record<string, number>;
   dejaValidee: boolean;
   onValide: () => void;
+  /** Chaussures avec compteur démarré (migration 0165). */
+  compteur?: {
+    besoins: BesoinChaussure[];
+    referenceSaisie: Record<string, number> | null;
+    actualiser: () => Promise<BesoinChaussure[]>;
+    actualisationEnCours: boolean;
+  };
 }) {
   const { valider, supprimer } = useGererSaisiesCommande(popUpId);
-  const [quantites, setQuantites] = useState<Record<string, string>>(() =>
-    Object.fromEntries(Object.entries(quantitesInitiales).map(([id, q]) => [id, String(q)])),
+  // Proposition du calcul : la commande ouverte si elle a déjà des paires, sinon ce qui est à ramener.
+  const propositionDe = (b: BesoinChaussure) => (b.dans_commande > 0 ? b.dans_commande : b.a_ramener);
+  const besoinParId = useMemo(() => new Map((compteur?.besoins ?? []).map((b) => [b.chaussure_id, b])), [compteur?.besoins]);
+  const [quantites, setQuantites] = useState<Record<string, string>>(() => {
+    if (compteur && !dejaValidee) {
+      return Object.fromEntries(
+        compteur.besoins.filter((b) => propositionDe(b) > 0).map((b) => [b.chaussure_id, String(propositionDe(b))]),
+      );
+    }
+    return Object.fromEntries(Object.entries(quantitesInitiales).map(([id, q]) => [id, String(q)]));
+  });
+  // Ce que le calcul proposait quand la saisie a été faite : gardé pour que l'écart tapé à la main
+  // survive aux ventes suivantes. Repris de la saisie déjà validée s'il y en a une.
+  const [reference, setReference] = useState<Record<string, number>>(() =>
+    compteur
+      ? (compteur.referenceSaisie ??
+        Object.fromEntries(compteur.besoins.filter((b) => b.a_ramener > 0).map((b) => [b.chaussure_id, b.a_ramener])))
+      : {},
   );
+  // Cases modifiées à la main : « Actualiser » ne les écrase pas.
+  const touchees = useRef(new Set<string>());
+
+  const actualiser = async () => {
+    if (!compteur) return;
+    try {
+      const frais = await compteur.actualiser();
+      setReference(Object.fromEntries(frais.filter((b) => b.a_ramener > 0).map((b) => [b.chaussure_id, b.a_ramener])));
+      setQuantites((prev) => {
+        const suivant = { ...prev };
+        for (const b of frais) {
+          if (touchees.current.has(b.chaussure_id)) continue;
+          const q = b.a_ramener;
+          if (q > 0) suivant[b.chaussure_id] = String(q);
+          else delete suivant[b.chaussure_id];
+        }
+        return suivant;
+      });
+    } catch (e) {
+      Alert.alert('Erreur', e instanceof Error ? e.message : "Impossible d'actualiser.");
+    }
+  };
+
+  const totaux = useMemo(() => {
+    const t = { adultes: 0, enfants: 0 };
+    for (const b of compteur?.besoins ?? []) {
+      if (b.couleur.startsWith('Enfant')) t.enfants += b.vendues;
+      else t.adultes += b.vendues;
+    }
+    return t;
+  }, [compteur?.besoins]);
 
   const total = Object.values(quantites).reduce((s, q) => s + (Number(q) || 0), 0);
 
@@ -102,6 +184,7 @@ function FormulaireQuantites({
       {
         categorie,
         quantites: Object.fromEntries(Object.entries(quantites).map(([id, q]) => [id, Number(q) || 0])),
+        referenceAuto: compteur ? reference : null,
         profileId: profile.id,
       },
       {
@@ -113,10 +196,33 @@ function FormulaireQuantites({
 
   return (
         <ScrollView className="flex-1" contentContainerStyle={{ padding: 16, paddingBottom: 40, maxWidth: 960, width: '100%', alignSelf: 'center' }}>
-          <Text className="mb-3 text-xs text-slate-400">
-            Tape la quantité à commander pour chaque modèle (laisse vide si tu n&apos;en veux pas), puis valide.
-            Même si tu n&apos;as besoin de rien, valide pour passer la case au vert.
-          </Text>
+          {compteur ? (
+            <View className="mb-3 rounded-2xl border border-pink-200 bg-pink-50 p-4">
+              <Text className="text-sm font-bold text-pink-700">Paires vendues depuis le stock complet</Text>
+              <Text className="mt-1 text-xs text-pink-700">
+                Adultes : {totaux.adultes} · Enfants : {totaux.enfants}
+              </Text>
+              <Text className="mt-2 text-xs text-slate-600">
+                Les cases sont remplies avec ce qu&apos;il faut te ramener (vendues − déjà reçues − en route). Tu peux
+                changer un chiffre avant de valider. Après l&apos;envoi, la commande continue de suivre les ventes
+                jusqu&apos;à ce que le local commence à la préparer.
+              </Text>
+              <Pressable
+                onPress={actualiser}
+                disabled={compteur.actualisationEnCours}
+                className="mt-3 items-center rounded-xl bg-pink-600 py-2.5"
+              >
+                <Text className="text-sm font-bold text-white">
+                  {compteur.actualisationEnCours ? 'Actualisation…' : 'Actualiser les ventes'}
+                </Text>
+              </Pressable>
+            </View>
+          ) : (
+            <Text className="mb-3 text-xs text-slate-400">
+              Tape la quantité à commander pour chaque modèle (laisse vide si tu n&apos;en veux pas), puis valide.
+              Même si tu n&apos;as besoin de rien, valide pour passer la case au vert.
+            </Text>
+          )}
 
           {groupesCategorie.map((groupe) => (
             <View key={groupe.titre} className="mb-4 rounded-2xl border border-slate-200 bg-white p-4">
@@ -127,7 +233,18 @@ function FormulaireQuantites({
                     key={v.id}
                     label={v.label}
                     valeur={quantites[v.id] ?? ''}
-                    onChange={(texte) => setQuantites((prev) => ({ ...prev, [v.id]: texte }))}
+                    onChange={(texte) => {
+                      touchees.current.add(v.id);
+                      setQuantites((prev) => ({ ...prev, [v.id]: texte }));
+                    }}
+                    indication={
+                      compteur
+                        ? (() => {
+                            const b = besoinParId.get(v.id);
+                            return b && b.vendues > 0 ? `${b.vendues} vendue${b.vendues > 1 ? 's' : ''}` : undefined;
+                          })()
+                        : undefined
+                    }
                   />
                 ))}
               </View>

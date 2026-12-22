@@ -121,8 +121,22 @@ export async function fetchCommandesEnAttenteLocalProduits(): Promise<CommandePr
   });
 }
 
-/** Détail d'une commande pour l'écran de préparation du local. */
+/** Détail d'une commande pour l'écran de préparation du local. Les paires d'une commande suivie
+ * par le calcul des ventes (migration 0165) sont d'abord remises à jour, tant que le local n'a pas
+ * commencé : il prépare toujours avec les dernières ventes. */
 export async function fetchCommandeDetailProduits(
+  commandeId: string,
+): Promise<CommandeProduitsAvecLignes & { popUpNom: string }> {
+  const premier = await lireCommandeDetailProduits(commandeId);
+  const c = premier.commande;
+  if (c.chaussures_auto && !c.chaussures_figee_le && c.statut === 'demandee') {
+    const { data: changes, error } = await supabase.rpc('chaussures_actualiser', { p_pop_up: c.pop_up_id });
+    if (!error && Number(changes) > 0) return lireCommandeDetailProduits(commandeId);
+  }
+  return premier;
+}
+
+async function lireCommandeDetailProduits(
   commandeId: string,
 ): Promise<CommandeProduitsAvecLignes & { popUpNom: string }> {
   const { data, error } = await supabase

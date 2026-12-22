@@ -44,6 +44,7 @@ export function useGererSaisiesCommande(popUpId: string | undefined) {
       categorie: CategorieSaisieStock;
       quantites: Record<string, number>;
       descriptionAutre?: string | null;
+      referenceAuto?: Record<string, number> | null;
       profileId: string;
     }) => validerSaisieCommande({ popUpId: popUpId as string, ...params }),
     onSuccess: invalider,

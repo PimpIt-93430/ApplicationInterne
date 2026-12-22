@@ -2,7 +2,9 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
 
 import {
+  actualiserCommandeChaussures,
   definirMappingSumup,
+  fetchBesoinsChaussures,
   definirStockInitial,
   enregistrerInventaire,
   fetchChaussuresInventaires,
@@ -144,4 +146,28 @@ export function useGererChaussures(popUpId: string | undefined) {
   });
 
   return { definirStock, validerInventaire };
+}
+
+/** Calcul des paires du pop-up (migration 0165) — `actualiser` remet aussi la commande ouverte à
+ * jour avec les dernières ventes avant de relire. `compteurActif` : faux tant que le Hub n'a pas
+ * démarré le compteur de ce pop-up (on garde alors l'ancienne saisie à la main). */
+export function useBesoinsChaussures(popUpId: string | undefined) {
+  const queryClient = useQueryClient();
+  const queryKey = ['chaussures-besoins', popUpId];
+  const requete = useQuery({
+    queryKey,
+    queryFn: () => fetchBesoinsChaussures(popUpId as string),
+    enabled: !!popUpId,
+  });
+  const actualiser = useMutation({
+    mutationFn: async () => {
+      await actualiserCommandeChaussures(popUpId as string);
+      return fetchBesoinsChaussures(popUpId as string);
+    },
+    onSuccess: (data) => {
+      queryClient.setQueryData(queryKey, data);
+      queryClient.invalidateQueries({ queryKey: ['produits-commande-active', popUpId] });
+    },
+  });
+  return { ...requete, compteurActif: (requete.data?.length ?? 0) > 0, actualiser };
 }

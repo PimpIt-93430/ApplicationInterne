@@ -1,5 +1,5 @@
 import { supabase } from './supabaseClient';
-import type { ChaussureInventaire, ChaussureMappingSumup, ChaussureStock, VenteSumupLigne } from '@/types/database.types';
+import type { BesoinChaussure, ChaussureInventaire, ChaussureMappingSumup, ChaussureStock, VenteSumupLigne } from '@/types/database.types';
 
 export async function fetchChaussuresStock(): Promise<ChaussureStock[]> {
   const { data, error } = await supabase
@@ -95,4 +95,34 @@ export async function definirMappingSumup(
 export async function supprimerMappingSumup(id: string) {
   const { error } = await supabase.from('chaussures_mapping_sumup').delete().eq('id', id);
   if (error) throw error;
+}
+
+/** Paires de ce pop-up vues par le calcul (migration 0165) : vendues (SumUp) − reçues − en route
+ * depuis le démarrage du compteur dans le Hub. Liste vide tant que le compteur n'est pas démarré. */
+export async function fetchBesoinsChaussures(popUpId: string): Promise<BesoinChaussure[]> {
+  const { data, error } = await supabase.rpc('chaussures_besoins', { p_pop_up: popUpId });
+  if (error) throw error;
+  return (data ?? []) as BesoinChaussure[];
+}
+
+/** Remet la commande ouverte du pop-up à jour avec les dernières ventes (aussi fait chaque nuit). */
+export async function actualiserCommandeChaussures(popUpId: string): Promise<void> {
+  const { error } = await supabase.rpc('chaussures_actualiser', { p_pop_up: popUpId });
+  if (error) throw error;
+}
+
+/** Envoie les paires : `quantites` = validé par le pop-up, `reference` = ce qui était proposé. La
+ * commande suit ensuite les ventes jusqu'à ce que le local commence à la préparer. */
+export async function envoyerCommandeChaussures(params: {
+  popUpId: string;
+  quantites: Record<string, number>;
+  reference: Record<string, number>;
+}): Promise<string> {
+  const { data, error } = await supabase.rpc('chaussures_envoyer', {
+    p_pop_up: params.popUpId,
+    p_quantites: params.quantites,
+    p_reference: params.reference,
+  });
+  if (error) throw error;
+  return data as string;
 }

@@ -652,6 +652,9 @@ export interface StockSaisieCommande {
   description_autre: string | null;
   validee_par: string | null;
   validee_at: string;
+  /** Chaussures (migration 0165) : ce que l'app proposait (à ramener) au moment de la saisie — l'écart
+   * avec `quantites` est gardé quand la commande se recalcule avec les ventes. */
+  reference_auto?: Record<string, number> | null;
 }
 
 /** Cycle de vie d'une commande de Produits (chaussures/coques/sacs/lanières) : demandée (par le pop-up) →
@@ -668,6 +671,11 @@ export interface CommandeProduits {
   recue_par: string | null;
   recue_at: string | null;
   created_at: string;
+  /** Migration 0165 : paires recalculées avec les ventes SumUp, écarts saisis à la main, gel au
+   * début de la préparation par le local. */
+  chaussures_auto?: boolean;
+  chaussures_ajustements?: Record<string, number>;
+  chaussures_figee_le?: string | null;
 }
 
 /** `produit_id` pointe vers chaussures_stock/coques_stock/sacs_stock selon `categorie` (pas de FK
@@ -684,6 +692,22 @@ export interface CommandeProduitLigne {
   rupture: boolean;
   quantite_recue: number | null;
   created_at: string;
+  /** Paires proposées par le calcul (ventes − reçues − en route), migration 0165. */
+  chaussures_proposees?: number | null;
+}
+
+/** Une paire, vue par le calcul du stock de chaussures d'un pop-up (rpc chaussures_besoins, 0165). */
+export interface BesoinChaussure {
+  chaussure_id: string;
+  couleur: string;
+  taille: string;
+  stock_initial: number;
+  vendues: number;
+  recues: number;
+  en_route: number;
+  stock_estime: number;
+  a_ramener: number;
+  dans_commande: number;
 }
 
 export type StatutCommandeRevendeur = 'nouvelle' | 'traitee';

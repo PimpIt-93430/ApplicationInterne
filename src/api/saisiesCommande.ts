@@ -15,6 +15,8 @@ export async function validerSaisieCommande(params: {
   categorie: CategorieSaisieStock;
   quantites: Record<string, number>;
   descriptionAutre?: string | null;
+  /** Chaussures avec compteur (migration 0165) : ce que l'app proposait, pour garder l'écart saisi. */
+  referenceAuto?: Record<string, number> | null;
   profileId: string;
 }) {
   const quantites = Object.fromEntries(Object.entries(params.quantites).filter(([, q]) => q > 0));
@@ -24,6 +26,7 @@ export async function validerSaisieCommande(params: {
       categorie: params.categorie,
       quantites,
       description_autre: params.descriptionAutre ?? null,
+      reference_auto: params.referenceAuto ?? null,
       validee_par: params.profileId,
       validee_at: new Date().toISOString(),
     },
