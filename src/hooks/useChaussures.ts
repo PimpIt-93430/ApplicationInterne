@@ -13,6 +13,7 @@ import {
   fetchNomsProduitsSumupNonMappes,
   fetchVentesSumupLignes,
   supprimerMappingSumup,
+  type CategorieCompteur,
 } from '@/api/chaussures';
 import { supabase } from '@/api/supabaseClient';
 import type { ChaussureInventaire, ChaussureMappingSumup } from '@/types/database.types';
@@ -151,18 +152,18 @@ export function useGererChaussures(popUpId: string | undefined) {
 /** Calcul des paires du pop-up (migration 0165) — `actualiser` remet aussi la commande ouverte à
  * jour avec les dernières ventes avant de relire. `compteurActif` : faux tant que le Hub n'a pas
  * démarré le compteur de ce pop-up (on garde alors l'ancienne saisie à la main). */
-export function useBesoinsChaussures(popUpId: string | undefined) {
+export function useBesoinsChaussures(popUpId: string | undefined, categorie: CategorieCompteur = 'chaussures') {
   const queryClient = useQueryClient();
-  const queryKey = ['chaussures-besoins', popUpId];
+  const queryKey = [`${categorie}-besoins`, popUpId];
   const requete = useQuery({
     queryKey,
-    queryFn: () => fetchBesoinsChaussures(popUpId as string),
+    queryFn: () => fetchBesoinsChaussures(popUpId as string, categorie),
     enabled: !!popUpId,
   });
   const actualiser = useMutation({
     mutationFn: async () => {
-      await actualiserCommandeChaussures(popUpId as string);
-      return fetchBesoinsChaussures(popUpId as string);
+      await actualiserCommandeChaussures(popUpId as string, categorie);
+      return fetchBesoinsChaussures(popUpId as string, categorie);
     },
     onSuccess: (data) => {
       queryClient.setQueryData(queryKey, data);

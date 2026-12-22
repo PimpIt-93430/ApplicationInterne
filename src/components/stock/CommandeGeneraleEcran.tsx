@@ -199,6 +199,8 @@ function VueCommandePopUp({ popUpId, popUpNom, profile }: { popUpId: string; pop
   // fixes ; modifiables tant que le local n'a pas commencé la préparation.
   const queryClient = useQueryClient();
   const { compteurActif: compteurChaussures } = useBesoinsChaussures(popUpId);
+  const { compteurActif: compteurCoques } = useBesoinsChaussures(popUpId, 'coques');
+  const avecCompteur = (c: string) => (c === 'chaussures' && compteurChaussures) || (c === 'coques' && compteurCoques);
   const chaussuresModifiables =
     !commandeProduits || (commandeProduits.commande.statut === 'demandee' && !commandeProduits.commande.chaussures_figee_le);
 
@@ -274,7 +276,7 @@ function VueCommandePopUp({ popUpId, popUpNom, profile }: { popUpId: string; pop
     .filter((c) =>
       c === 'consommables'
         ? !commandeConsommables || consommablesModifiables
-        : c === 'chaussures' && compteurChaussures
+        : avecCompteur(c)
           ? chaussuresModifiables
           : peutAjouterProduits,
     );
@@ -306,7 +308,7 @@ function VueCommandePopUp({ popUpId, popUpNom, profile }: { popUpId: string; pop
         reinitialiserQuantites(lignesPinsRetenues.map((l) => l.pin.id));
       }
       const lignesProduits = produitsRetenus
-        .filter((l) => !(compteurChaussures && l.categorie === 'chaussures'))
+        .filter((l) => !avecCompteur(l.categorie))
         .map((l) => ({ categorie: l.categorie, produitId: l.produitId, libelle: l.libelle, quantite: l.quantite }));
       if (lignesProduits.length > 0) {
         if (!commandeProduits) {
@@ -321,18 +323,21 @@ function VueCommandePopUp({ popUpId, popUpNom, profile }: { popUpId: string; pop
       }
       // Paires : le calcul des ventes fait les lignes ; l'écart tapé par le pop-up est gardé. Une
       // paire décochée ici part à 0.
-      const saisieChaussures = saisies.find((s) => s.categorie === 'chaussures');
-      if (compteurChaussures && saisieChaussures && chaussuresModifiables && popUpId) {
-        const quantitesChaussures = Object.fromEntries(
-          Object.entries(saisieChaussures.quantites).map(([id, q]) => [id, produitsExclus.has(id) ? 0 : q]),
+      // Même chose pour les coques (migration 0170).
+      for (const categorieCompteur of ['chaussures', 'coques'] as const) {
+        const saisieCompteur = saisies.find((s) => s.categorie === categorieCompteur);
+        if (!avecCompteur(categorieCompteur) || !saisieCompteur || !chaussuresModifiables || !popUpId) continue;
+        const quantitesCompteur = Object.fromEntries(
+          Object.entries(saisieCompteur.quantites).map(([id, q]) => [id, produitsExclus.has(id) ? 0 : q]),
         );
         await envoyerCommandeChaussures({
           popUpId,
-          quantites: quantitesChaussures,
-          reference: saisieChaussures.reference_auto ?? {},
+          quantites: quantitesCompteur,
+          reference: saisieCompteur.reference_auto ?? {},
+          categorie: categorieCompteur,
         });
         await queryClient.invalidateQueries({ queryKey: ['produits-commande-active', popUpId] });
-        await queryClient.invalidateQueries({ queryKey: ['chaussures-besoins', popUpId] });
+        await queryClient.invalidateQueries({ queryKey: [`${categorieCompteur}-besoins`, popUpId] });
       }
       const lignesConsommables = consommablesChoisis.map((type) => ({
         type,

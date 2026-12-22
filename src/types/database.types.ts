@@ -674,6 +674,8 @@ export interface CommandeProduits {
   /** Migration 0165 : paires recalculées avec les ventes SumUp, écarts saisis à la main, gel au
    * début de la préparation par le local. */
   chaussures_auto?: boolean;
+  coques_auto?: boolean;
+  coques_ajustements?: Record<string, number>;
   chaussures_ajustements?: Record<string, number>;
   chaussures_figee_le?: string | null;
 }

@@ -129,10 +129,18 @@ export async function fetchCommandeDetailProduits(
 ): Promise<CommandeProduitsAvecLignes & { popUpNom: string }> {
   const premier = await lireCommandeDetailProduits(commandeId);
   const c = premier.commande;
-  if (c.chaussures_auto && !c.chaussures_figee_le && c.statut === 'demandee') {
-    const { data: changes, error } = await supabase.rpc('chaussures_actualiser', { p_pop_up: c.pop_up_id });
-    if (!error && Number(changes) > 0) return lireCommandeDetailProduits(commandeId);
+  if (c.chaussures_figee_le || c.statut !== 'demandee') return premier;
+  // Coques : même suivi (migration 0170).
+  let changes = 0;
+  for (const [actif, fonction] of [
+    [c.chaussures_auto, 'chaussures_actualiser'],
+    [c.coques_auto, 'coques_actualiser'],
+  ] as const) {
+    if (!actif) continue;
+    const { data, error } = await supabase.rpc(fonction, { p_pop_up: c.pop_up_id });
+    if (!error) changes += Number(data) || 0;
   }
+  if (changes > 0) return lireCommandeDetailProduits(commandeId);
   return premier;
 }
 

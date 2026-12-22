@@ -99,15 +99,19 @@ export async function supprimerMappingSumup(id: string) {
 
 /** Paires de ce pop-up vues par le calcul (migration 0165) : vendues (SumUp) − reçues − en route
  * depuis le démarrage du compteur dans le Hub. Liste vide tant que le compteur n'est pas démarré. */
-export async function fetchBesoinsChaussures(popUpId: string): Promise<BesoinChaussure[]> {
-  const { data, error } = await supabase.rpc('chaussures_besoins', { p_pop_up: popUpId });
+/** Paires (chaussures) ou coques — même calcul côté base (migrations 0165-0170), mêmes colonnes
+ * (pour les coques : chaussure_id = id de la coque, taille = modèle). */
+export type CategorieCompteur = 'chaussures' | 'coques';
+
+export async function fetchBesoinsChaussures(popUpId: string, categorie: CategorieCompteur = 'chaussures'): Promise<BesoinChaussure[]> {
+  const { data, error } = await supabase.rpc(`${categorie}_besoins`, { p_pop_up: popUpId });
   if (error) throw error;
   return (data ?? []) as BesoinChaussure[];
 }
 
 /** Remet la commande ouverte du pop-up à jour avec les dernières ventes (aussi fait chaque nuit). */
-export async function actualiserCommandeChaussures(popUpId: string): Promise<void> {
-  const { error } = await supabase.rpc('chaussures_actualiser', { p_pop_up: popUpId });
+export async function actualiserCommandeChaussures(popUpId: string, categorie: CategorieCompteur = 'chaussures'): Promise<void> {
+  const { error } = await supabase.rpc(`${categorie}_actualiser`, { p_pop_up: popUpId });
   if (error) throw error;
 }
 
@@ -117,8 +121,9 @@ export async function envoyerCommandeChaussures(params: {
   popUpId: string;
   quantites: Record<string, number>;
   reference: Record<string, number>;
+  categorie?: CategorieCompteur;
 }): Promise<string> {
-  const { data, error } = await supabase.rpc('chaussures_envoyer', {
+  const { data, error } = await supabase.rpc(`${params.categorie ?? 'chaussures'}_envoyer`, {
     p_pop_up: params.popUpId,
     p_quantites: params.quantites,
     p_reference: params.reference,
