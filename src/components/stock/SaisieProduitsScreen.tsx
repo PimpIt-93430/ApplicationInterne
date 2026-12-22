@@ -170,8 +170,8 @@ function FormulaireQuantites({
   const totaux = useMemo(() => {
     const t = { adultes: 0, enfants: 0 };
     for (const b of compteur?.besoins ?? []) {
-      if (b.couleur.startsWith('Enfant')) t.enfants += b.vendues;
-      else t.adultes += b.vendues;
+      if (b.couleur.startsWith('Enfant')) t.enfants += b.a_ramener;
+      else t.adultes += b.a_ramener;
     }
     return t;
   }, [compteur?.besoins]);
@@ -198,12 +198,12 @@ function FormulaireQuantites({
         <ScrollView className="flex-1" contentContainerStyle={{ padding: 16, paddingBottom: 40, maxWidth: 960, width: '100%', alignSelf: 'center' }}>
           {compteur ? (
             <View className="mb-3 rounded-2xl border border-pink-200 bg-pink-50 p-4">
-              <Text className="text-sm font-bold text-pink-700">Paires vendues depuis le stock complet</Text>
+              <Text className="text-sm font-bold text-pink-700">Paires à te ramener</Text>
               <Text className="mt-1 text-xs text-pink-700">
                 Adultes : {totaux.adultes} · Enfants : {totaux.enfants}
               </Text>
               <Text className="mt-2 text-xs text-slate-600">
-                Les cases sont remplies avec ce qu&apos;il faut te ramener (vendues − déjà reçues − en route). Tu peux
+                Stock voulu − paires qu&apos;il te reste (d&apos;après les ventes SumUp, suivies chaque nuit). Tu peux
                 changer un chiffre avant de valider. Après l&apos;envoi, la commande continue de suivre les ventes
                 jusqu&apos;à ce que le local commence à la préparer.
               </Text>
@@ -241,7 +241,7 @@ function FormulaireQuantites({
                       compteur
                         ? (() => {
                             const b = besoinParId.get(v.id);
-                            return b && b.vendues > 0 ? `${b.vendues} vendue${b.vendues > 1 ? 's' : ''}` : undefined;
+                            return b ? `reste ${b.stock_estime}/${b.stock_initial}` : undefined;
                           })()
                         : undefined
                     }
