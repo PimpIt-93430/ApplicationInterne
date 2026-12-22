@@ -102,6 +102,38 @@ interface TransactionDetail {
   // stock (cf. chaussures_mapping_sumup / description parsée), stocké tel quel dans
   // ventes_sumup_lignes.
   products?: { name?: string; description?: string; quantity?: number }[];
+  // « urn:sumup:pos:sale:<marchand>:<id vente de caisse>[:;]<horodatage> » pour une vente faite
+  // depuis la caisse SumUp : clé de l'API « ventes de caisse » ci-dessous.
+  client_transaction_id?: string;
+}
+
+type ProduitVente = { name?: string; description?: string; quantity?: number };
+
+// Constaté le 2026-12-22 : pour les paiements par carte, l'API transactions renvoie les produits
+// SANS nom ni variante (≈ 70 % des ventes : « 1 produit à 40 € »). L'API « ventes de caisse »
+// (/v1.0/merchants/{mc}/sales/{id}) donne items[].name et la variante dans
+// features[name=variant_name] (« 38-39 · Noir ») — même format que `description` côté
+// transactions, donc lu tel quel par chaussure_de_vente(). null = pas une vente de caisse / échec.
+async function produitsVenteCaisse(
+  merchantCode: string,
+  clientTransactionId: string | undefined | null,
+  headers: Record<string, string>,
+): Promise<ProduitVente[] | null> {
+  const m = /pos:sale:[^:]+:([0-9a-f-]{36})/i.exec(clientTransactionId ?? '');
+  if (!m) return null;
+  const rep = await fetch(`${SUMUP_API}/v1.0/merchants/${merchantCode}/sales/${m[1]}`, { headers });
+  if (!rep.ok) return null;
+  const vente = await rep.json();
+  const items = (vente.items ?? []) as {
+    name?: string | null;
+    quantity?: number;
+    features?: { name: string; value: string }[] | null;
+  }[];
+  return items.map((it) => ({
+    name: it.name || 'Montant personnalisé',
+    description: (it.features ?? []).find((x) => x.name === 'variant_name')?.value ?? '',
+    quantity: Math.round(Number(it.quantity ?? 1)) || 1,
+  }));
 }
 
 Deno.serve(async (req: Request) => {
@@ -311,7 +343,7 @@ Deno.serve(async (req: Request) => {
   // Produits SumUp par transaction, en attente d'écriture — on ne connaît le vente_id (uuid généré
   // par la base) qu'une fois la ligne ventes_sumup effectivement écrite, d'où la relecture après
   // upsert ci-dessous plutôt qu'un id généré côté fonction.
-  let produitsParTransactionEnAttente = new Map<string, { name?: string; description?: string; quantity?: number }[]>();
+  let produitsParTransactionEnAttente = new Map<string, ProduitVente[]>();
   let totalEcrites = 0;
   let detailsRestants = MAX_DETAILS_PAR_APPEL;
 
@@ -329,9 +361,11 @@ Deno.serve(async (req: Request) => {
     const lignesProduits: Record<string, unknown>[] = [];
     for (const vente of ventesEcrites ?? []) {
       const produits = produitsParTransactionEnAttente.get(vente.sumup_transaction_id) ?? [];
+      let ligneNo = 0;
       for (const p of produits) {
         if (!p.name || !p.quantity) continue;
         lignesProduits.push({
+          ligne_no: ligneNo++,
           vente_id: vente.id,
           pop_up_id: vente.pop_up_id,
           horodatage: vente.horodatage,
@@ -345,7 +379,11 @@ Deno.serve(async (req: Request) => {
       }
     }
     if (lignesProduits.length > 0) {
-      const { error: erreurLignes } = await clientAdmin.from('ventes_sumup_lignes').insert(lignesProduits);
+      // (vente_id, ligne_no) unique (migration 0169) : deux synchros qui se chevauchent
+      // n'insèrent plus la même vente deux fois.
+      const { error: erreurLignes } = await clientAdmin
+        .from('ventes_sumup_lignes')
+        .upsert(lignesProduits, { onConflict: 'vente_id,ligne_no', ignoreDuplicates: true });
       if (erreurLignes) {
         throw new Error(erreurLignes.message);
       }
@@ -365,7 +403,14 @@ Deno.serve(async (req: Request) => {
       }
       detailsRestants -= 1;
 
-      let detailAJour = { lat: null as number | null, lon: null as number | null, frais_montant: null as number | null, pourboire_montant: null as number | null };
+      let detailAJour = {
+        lat: null as number | null,
+        lon: null as number | null,
+        frais_montant: null as number | null,
+        pourboire_montant: null as number | null,
+        client_transaction_id: null as string | null,
+        lignes_caisse_le: null as string | null,
+      };
       const repDetail = await fetch(`${SUMUP_API}/v2.1/merchants/${merchantCode}/transactions?id=${encodeURIComponent(id)}`, {
         headers: sumupHeaders,
       });
@@ -379,8 +424,14 @@ Deno.serve(async (req: Request) => {
           lon: detail.location?.lon ?? null,
           frais_montant: fraisMontant,
           pourboire_montant: detail.tip_amount ?? null,
+          client_transaction_id: detail.client_transaction_id ?? null,
+          lignes_caisse_le: null,
         };
-        if ((detail.products ?? []).length > 0) {
+        const caisse = await produitsVenteCaisse(merchantCode, detail.client_transaction_id, sumupHeaders);
+        if (caisse && caisse.length > 0) {
+          produitsParTransactionEnAttente.set(id, caisse);
+          detailAJour.lignes_caisse_le = new Date().toISOString();
+        } else if ((detail.products ?? []).length > 0) {
           produitsParTransactionEnAttente.set(id, detail.products!);
         }
       }
@@ -410,45 +461,56 @@ Deno.serve(async (req: Request) => {
   }
   chrono(`nouvelles ventes écrites (${totalEcrites}, plafond atteint : ${detailsRestants <= 0})`);
 
-  // 1c. Répare les lignes déjà écrites avant l'ajout de `description` (cf. migration 0071) — ou
-  // plus généralement toute ligne dont on n'a pas encore la description, quelle qu'en soit la
-  // raison. Borné par invocation ; le reste est repris aux appels suivants (une ligne réparée n'a
-  // plus de raison de réapparaître ici).
-  // Gros arriéré possible au premier déploiement (une ligne par produit vendu, pas par vente) —
-  // plafond aligné sur MAX_DETAILS_PAR_APPEL (même ordre de grandeur d'appels séquentiels, déjà
-  // éprouvé). Les plus récentes d'abord : ce sont celles qui comptent le plus dans l'immédiat.
-  const MAX_REPARATIONS_PAR_APPEL = 250;
-  const { data: lignesSansDescription } = await clientAdmin
-    .from('ventes_sumup_lignes')
-    .select('vente_id')
-    .is('description', null)
+  // 1c. Reconstruit les lignes produit des ventes déjà connues depuis l'API « ventes de caisse »
+  // (cf. produitsVenteCaisse) : ventes carte enregistrées sans nom/variante, et lignes en double
+  // d'avant la migration 0169. Les plus récentes d'abord, sur FENETRE_JOURS_RATTRAPAGE_STATUT jours,
+  // bornée par appel ; lignes_caisse_le marque une vente traitée (même sans vente de caisse) pour
+  // ne jamais la retenter.
+  const MAX_RECONSTRUCTIONS_PAR_APPEL = 120;
+  const { data: aReconstruire } = await clientAdmin
+    .from('ventes_sumup')
+    .select('id, sumup_transaction_id, client_transaction_id, pop_up_id, horodatage')
+    .is('lignes_caisse_le', null)
+    .gte('horodatage', new Date(maintenant.getTime() - FENETRE_JOURS_RATTRAPAGE_STATUT * 86400000).toISOString())
     .order('horodatage', { ascending: false })
-    .limit(MAX_REPARATIONS_PAR_APPEL);
-  const venteIdsAReparer = [...new Set((lignesSansDescription ?? []).map((l) => l.vente_id))];
-  if (venteIdsAReparer.length > 0) {
-    const { data: ventesAReparer } = await clientAdmin
-      .from('ventes_sumup')
-      .select('id, sumup_transaction_id')
-      .in('id', venteIdsAReparer);
-    for (const vente of ventesAReparer ?? []) {
+    .limit(MAX_RECONSTRUCTIONS_PAR_APPEL);
+  let reconstruites = 0;
+  for (const vente of aReconstruire ?? []) {
+    if (Date.now() - t0 > 100000) break; // marge avant la limite d'exécution
+    let cti = vente.client_transaction_id as string | null;
+    if (!cti) {
       const repDetail = await fetch(
         `${SUMUP_API}/v2.1/merchants/${merchantCode}/transactions?id=${encodeURIComponent(vente.sumup_transaction_id)}`,
         { headers: sumupHeaders },
       );
       if (!repDetail.ok) continue;
-      const detail: TransactionDetail = await repDetail.json();
-      for (const p of detail.products ?? []) {
-        if (!p.name) continue;
-        await clientAdmin
-          .from('ventes_sumup_lignes')
-          .update({ description: p.description ?? '' })
-          .eq('vente_id', vente.id)
-          .eq('nom_produit', p.name)
-          .is('description', null);
-      }
+      cti = ((await repDetail.json()) as TransactionDetail).client_transaction_id ?? null;
     }
+    const caisse = await produitsVenteCaisse(merchantCode, cti, sumupHeaders);
+    if (cti && !caisse && /pos:sale:/i.test(cti)) continue; // échec passager : retenté au prochain appel
+    if (caisse && caisse.length > 0) {
+      const { error: erreurSuppr } = await clientAdmin.from('ventes_sumup_lignes').delete().eq('vente_id', vente.id);
+      if (erreurSuppr) continue;
+      const { error: erreurIns } = await clientAdmin.from('ventes_sumup_lignes').insert(
+        caisse.map((p, n) => ({
+          vente_id: vente.id,
+          pop_up_id: vente.pop_up_id,
+          horodatage: vente.horodatage,
+          ligne_no: n,
+          nom_produit: p.name,
+          description: p.description ?? '',
+          quantite: p.quantity,
+        })),
+      );
+      if (erreurIns) continue;
+      reconstruites += 1;
+    }
+    await clientAdmin
+      .from('ventes_sumup')
+      .update({ client_transaction_id: cti, lignes_caisse_le: new Date().toISOString() })
+      .eq('id', vente.id);
   }
-  chrono(`réparation descriptions terminée (${venteIdsAReparer.length} vente(s))`);
+  chrono(`reconstruction lignes caisse terminée (${reconstruites} vente(s))`);
 
   // 2. Réattribution complète (email → pop-up mappé en priorité, sinon proximité GPS ; email →
   // salarié mappé), sur toutes les ventes connues.
@@ -569,7 +631,7 @@ Deno.serve(async (req: Request) => {
   }
   chrono('écriture réattributions ventes_sumup_lignes terminée');
 
-  await journaliser(true, `OK — ${resumes.length} vues, ${totalEcrites} nouvelles/modifiées, ${reattributions} réattributions`);
+  await journaliser(true, `OK — ${resumes.length} vues, ${totalEcrites} nouvelles/modifiées, ${reconstruites} détails caisse, ${reattributions} réattributions`);
 
   return reponseJson(
     {
