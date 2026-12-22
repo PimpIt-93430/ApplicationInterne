@@ -471,6 +471,8 @@ Deno.serve(async (req: Request) => {
     .from('ventes_sumup')
     .select('id, sumup_transaction_id, client_transaction_id, pop_up_id, horodatage')
     .is('lignes_caisse_le', null)
+    // Paiements refusés : jamais comptés, inutile de les relire (ils bloquaient la file).
+    .eq('statut', 'SUCCESSFUL')
     .gte('horodatage', new Date(maintenant.getTime() - FENETRE_JOURS_RATTRAPAGE_STATUT * 86400000).toISOString())
     .order('horodatage', { ascending: false })
     .limit(MAX_RECONSTRUCTIONS_PAR_APPEL);
