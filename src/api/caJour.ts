@@ -3,6 +3,8 @@ import { supabase } from './supabaseClient';
 export interface CaJourShopify {
   shopify: number;
   tiktok: number;
+  /** Même chose hier, de minuit jusqu'à la même heure qu'en ce moment. */
+  hier?: { shopify: number; tiktok: number };
 }
 
 /** CA du jour Shopify (web) / TikTok Shop — passe par la fonction Edge ca-jour-shopify, seule à

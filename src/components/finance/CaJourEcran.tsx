@@ -66,11 +66,16 @@ export function CaJourContenu({
 }) {
   const debut = useMemo(() => debutJour(), []);
   const fin = useMemo(() => finJour(), []);
+  // Hier à la même heure (cf. demande du 2026-12-23) : de minuit hier jusqu'à maintenant − 24 h.
+  const debutHier = useMemo(() => new Date(debut.getTime() - 24 * 60 * 60 * 1000), [debut]);
+  const finHier = useMemo(() => new Date(Date.now() - 24 * 60 * 60 * 1000), []);
 
   const { data: ventesSumup, isLoading: chargementSumup } = useVentesSumupPeriode(debut.toISOString(), fin.toISOString());
   const { data: ventesEspeces, isLoading: chargementEspeces } = useVentesEspecesPeriode(debut.toISOString(), fin.toISOString());
   const { data: popUps, isLoading: chargementPopUps } = usePopUps();
   const { data: emailsSumUp } = useSumupEmailsPopUp();
+  const { data: ventesSumupHier } = useVentesSumupPeriode(debutHier.toISOString(), finHier.toISOString());
+  const { data: ventesEspecesHier } = useVentesEspecesPeriode(debutHier.toISOString(), finHier.toISOString());
   const { data: caSite, isLoading: chargementSite, isError: erreurSite, error: erreurSiteDetail } = useCaJourShopify(avecSite);
 
   const chargement = chargementSumup || chargementEspeces || chargementPopUps;
@@ -101,6 +106,29 @@ export function CaJourContenu({
   const caSiteTotal = avecSite ? (caSite?.shopify ?? 0) + (caSite?.tiktok ?? 0) : 0;
   const caGlobal = caPopUps + caSiteTotal;
 
+  // Même périmètre qu'aujourd'hui (paiements SumUp réussis + espèces confirmées des pop-ups, SumUp
+  // hors pop-up compris, + site), mais sur hier de minuit à la même heure.
+  const caGlobalHier = useMemo(() => {
+    if (!ventesSumupHier || !ventesEspecesHier) return null;
+    const popUpsIds = new Set((popUps ?? []).filter((p) => !p.est_local).map((p) => p.id));
+    const popUpIdParEmail = new Map((emailsSumUp ?? []).map((e) => [e.email, e.pop_up_id]));
+    const sumup = ventesSumupHier
+      .filter((v) => {
+        if (v.statut !== 'SUCCESSFUL') return false;
+        const popUpId = v.sumup_email ? popUpIdParEmail.get(v.sumup_email) : undefined;
+        return !popUpId || popUpsIds.has(popUpId);
+      })
+      .reduce((s, v) => s + v.montant, 0);
+    const especes = ventesEspecesHier
+      .filter((v) => v.statut === 'confirmee' && popUpsIds.has(v.pop_up_id))
+      .reduce((s, v) => s + v.montant, 0);
+    const site = avecSite ? (caSite?.hier ? caSite.hier.shopify + caSite.hier.tiktok : null) : 0;
+    if (site === null) return null;
+    return sumup + especes + site;
+  }, [ventesSumupHier, ventesEspecesHier, popUps, emailsSumUp, caSite, avecSite]);
+  const ecartHier = caGlobalHier !== null && caGlobalHier > 0 ? ((caGlobal - caGlobalHier) / caGlobalHier) * 100 : null;
+  const heureActuelle = useMemo(() => new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }), []);
+
   if (chargement) {
     return <ActivityIndicator size="large" color="#6366F1" style={{ marginTop: 40 }} />;
   }
@@ -114,6 +142,26 @@ export function CaJourContenu({
         couleurTexte="#065F46"
         grande
       />
+      {avecSite && (
+        <View style={{ backgroundColor: 'white', borderRadius: 16, paddingVertical: 12, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+          <Text style={{ fontSize: 13, fontWeight: '600', color: '#64748B' }}>Hier à la même heure ({heureActuelle})</Text>
+          {caGlobalHier === null && erreurSite ? (
+            <Text style={{ fontSize: 13, color: '#94A3B8' }}>indisponible</Text>
+          ) : caGlobalHier === null ? (
+            <ActivityIndicator size="small" color="#94A3B8" />
+          ) : (
+            <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8 }}>
+              <Text style={{ fontSize: 17, fontWeight: '800', color: '#0F172A' }}>{formatMontant(caGlobalHier)}</Text>
+              {ecartHier !== null && (
+                <Text style={{ fontSize: 13, fontWeight: '800', color: ecartHier >= 0 ? '#059669' : '#DC2626' }}>
+                  {ecartHier >= 0 ? '+' : ''}
+                  {ecartHier.toFixed(0)} %
+                </Text>
+              )}
+            </View>
+          )}
+        </View>
+      )}
 
       <Text style={{ fontSize: 12, fontWeight: '700', textTransform: 'uppercase', color: '#94A3B8', marginTop: 4 }}>
         Par pop-up{onChoisirPopUp ? ' (touchez pour y aller)' : ''}

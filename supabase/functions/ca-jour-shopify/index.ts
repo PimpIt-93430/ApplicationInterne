@@ -85,26 +85,39 @@ Deno.serve(async (req: Request) => {
     if (!repAuth.ok) throw new Error(`Auth Shopify ${repAuth.status} : ${await repAuth.text()}`);
     const shopifyToken = (await repAuth.json()).access_token;
 
-    const debutJour = debutJourFrance();
-    let shopify = 0;
-    let tiktok = 0;
-    let url: string | null =
-      `https://${shopifyStore}/admin/api/${API_VERSION}/orders.json?status=any&financial_status=paid&created_at_min=${encodeURIComponent(debutJour.toISOString())}&fields=source_name,total_price&limit=250`;
-    while (url) {
-      const res: Response = await fetch(url, { headers: { 'X-Shopify-Access-Token': shopifyToken } });
-      if (!res.ok) throw new Error(`Shopify API ${res.status} : ${await res.text()}`);
-      const data = await res.json();
-      for (const o of data.orders ?? []) {
-        const montant = Number(o.total_price) || 0;
-        if (o.source_name === 'tiktok') tiktok += montant;
-        else shopify += montant;
+    // Somme Shopify / TikTok des commandes payées créées entre min et max (max facultatif).
+    const sommer = async (min: Date, max?: Date) => {
+      let shopify = 0;
+      let tiktok = 0;
+      let url: string | null =
+        `https://${shopifyStore}/admin/api/${API_VERSION}/orders.json?status=any&financial_status=paid&created_at_min=${encodeURIComponent(min.toISOString())}` +
+        (max ? `&created_at_max=${encodeURIComponent(max.toISOString())}` : '') +
+        `&fields=source_name,total_price&limit=250`;
+      while (url) {
+        const res: Response = await fetch(url, { headers: { 'X-Shopify-Access-Token': shopifyToken } });
+        if (!res.ok) throw new Error(`Shopify API ${res.status} : ${await res.text()}`);
+        const data = await res.json();
+        for (const o of data.orders ?? []) {
+          const montant = Number(o.total_price) || 0;
+          if (o.source_name === 'tiktok') tiktok += montant;
+          else shopify += montant;
+        }
+        const link = res.headers.get('link') ?? '';
+        const next = link.match(/<([^>]+)>;\s*rel="next"/);
+        url = next ? next[1] : null;
       }
-      const link = res.headers.get('link') ?? '';
-      const next = link.match(/<([^>]+)>;\s*rel="next"/);
-      url = next ? next[1] : null;
-    }
+      return { shopify, tiktok };
+    };
 
-    return reponseJson({ shopify, tiktok }, 200);
+    // Hier à la même heure (cf. demande du 2026-12-23) : de minuit hier jusqu'à maintenant − 24 h.
+    const debutJour = debutJourFrance();
+    const UN_JOUR = 24 * 60 * 60 * 1000;
+    const [{ shopify, tiktok }, hier] = await Promise.all([
+      sommer(debutJour),
+      sommer(new Date(debutJour.getTime() - UN_JOUR), new Date(Date.now() - UN_JOUR)),
+    ]);
+
+    return reponseJson({ shopify, tiktok, hier }, 200);
   } catch (e) {
     const message = e instanceof Error ? e.message : 'Erreur inconnue';
     console.error('ca-jour-shopify échoué :', message);
